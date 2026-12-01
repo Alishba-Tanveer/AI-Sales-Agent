@@ -1,26 +1,75 @@
 import { prisma, type Prisma } from "@ai-sales-agent/database";
+import { MAX_RESULTS } from "./opportunities.logic";
+
+/**
+ * A search stores its results in the opportunities table so teammates see them and saves / dismissals persist.
+ * One extra bookkeeping row per workspace remembers WHICH rows the latest search returned, so reloading the page shows
+ * exactly that list (and not every row ever found). It is marked with this sourceId and never shown as a result.
+ */
+export const LAST_SEARCH_SOURCE_ID = "__last_search__";
+const LAST_SEARCH_URL = "internal:last-search";
+
+const notBookkeeping: Prisma.OpportunityWhereInput = { sourceId: { not: LAST_SEARCH_SOURCE_ID } };
 
 export class OpportunitiesRepository {
-  async list(organizationId: string, options?: {
-    status?: string;
-    sourceIds?: string[];
-    minRelevance?: number;
-    since?: Date;
-    /** hard cap on rows returned (default 100) so a huge table can never be sent to the browser at once */
-    take?: number;
-  }) {
-    const where: Prisma.OpportunityWhereInput = {
-      organizationId,
-      ...(options?.status ? { status: options.status } : {}),
-      ...(options?.sourceIds?.length ? { sourceId: { in: options.sourceIds } } : {}),
-      ...(options?.minRelevance != null ? { relevance: { gte: options.minRelevance } } : {}),
-      ...(options?.since ? { postedAt: { gte: options.since } } : {}),
-    };
+  /** The rows the latest search returned (best match first, at most 20). Falls back to the untouched rows if no search is on record. */
+  async list(organizationId: string) {
+    const ids = await this.getLastSearchIds(organizationId);
+    const where: Prisma.OpportunityWhereInput =
+      ids === null
+        ? { organizationId, status: "open", ...notBookkeeping }
+        : { organizationId, id: { in: ids }, ...notBookkeeping };
 
     return prisma.opportunity.findMany({
       where,
       orderBy: [{ relevance: "desc" }, { postedAt: "desc" }, { id: "asc" }],
-      take: Math.min(Math.max(options?.take ?? 100, 1), 100),
+      take: MAX_RESULTS,
+    });
+  }
+
+  /** Url and title + company of everything the team dismissed, so a new search does not bring it back. */
+  async dismissedKeys(organizationId: string) {
+    return prisma.opportunity.findMany({
+      where: { organizationId, status: "dismissed", ...notBookkeeping },
+      select: { url: true, title: true, company: true },
+    });
+  }
+
+  async getLastSearchIds(organizationId: string): Promise<string[] | null> {
+    const row = await prisma.opportunity.findFirst({ where: { organizationId, sourceId: LAST_SEARCH_SOURCE_ID } });
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.signals) as { ids?: unknown };
+      return Array.isArray(parsed.ids) ? parsed.ids.filter((x): x is string => typeof x === "string") : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveLastSearchIds(organizationId: string, ids: string[]) {
+    const signals = JSON.stringify({ ids });
+    const existing = await prisma.opportunity.findFirst({ where: { organizationId, sourceId: LAST_SEARCH_SOURCE_ID } });
+    if (existing) {
+      return prisma.opportunity.update({ where: { id: existing.id }, data: { signals, postedAt: new Date() } });
+    }
+    return prisma.opportunity.create({
+      data: {
+        organizationId,
+        title: "Last search",
+        company: "(internal)",
+        type: "job_posting",
+        sourceId: LAST_SEARCH_SOURCE_ID,
+        sourceLabel: "Internal",
+        postedAt: new Date(),
+        relevance: 0,
+        signals,
+        budget: null,
+        location: null,
+        url: LAST_SEARCH_URL,
+        // never "open", so a search can not clear it, and never listed
+        status: "dismissed",
+        leadId: null,
+      },
     });
   }
 

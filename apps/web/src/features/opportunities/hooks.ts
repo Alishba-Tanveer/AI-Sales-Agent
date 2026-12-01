@@ -15,7 +15,7 @@ export type OpportunitiesState =
   | { status: "idle" }
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "success"; items: Opportunity[]; failures: SourceFailure[] };
+  | { status: "success"; items: Opportunity[]; failures: SourceFailure[]; /** matches before only the best 20 were kept (known right after a search) */ totalMatches?: number };
 
 const errorText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
@@ -70,7 +70,7 @@ export function useOpportunities() {
         const items = await listOpportunities();
         if (mine !== version.current || searching.current) return;
         // keep failures from a search this person just ran; a plain reload has none
-        updateState((s) => (items.length === 0 ? { status: "idle" } : { status: "success", items, failures: s.status === "success" ? s.failures : [] }));
+        updateState((s) => (items.length === 0 ? { status: "idle" } : { status: "success", items, failures: s.status === "success" ? s.failures : [], totalMatches: s.status === "success" ? s.totalMatches : undefined }));
       } catch (e) {
         if (mine !== version.current || searching.current) return;
         // a failed background refresh keeps whatever is already on screen

@@ -7,9 +7,11 @@ import { env } from "../../config/env";
 import { AppError } from "../../utils/app-error";
 import { findCompanyContact } from "../../integrations/contact-finder";
 import { leadsService } from "../leads/leads.service";
-import { buildExcerpt, matchesAnyKeyword, scoreOpportunity, stripHtml } from "./opportunities.scoring";
+import { getBusinessProfile } from "../../utils/business-profile";
+import { stripHtml } from "./opportunities.scoring";
+import { MAX_RESULTS, buildWebQuery, selectOpportunities, startingKeywords, tavilyRange, type CandidateLike, type OpportunityType } from "./opportunities.logic";
 
-export type OpportunityType = "client_project" | "job_posting" | "freelance";
+export type { OpportunityType };
 export type OpportunityStatus = "open" | "saved" | "dismissed";
 
 export type FormattedOpportunity = {
@@ -36,8 +38,12 @@ export type SourceFailure = {
 };
 
 export type SearchResult = {
+  /** the best matches, highest first, at most MAX_RESULTS (20) */
   items: FormattedOpportunity[];
   failures: SourceFailure[];
+  /** how many postings matched every filter before only the best 20 were kept */
+  totalMatches: number;
+  limit: number;
 };
 
 const MAX_TEXT_CHARS = 30_000;
@@ -53,47 +59,13 @@ const SOURCE_LABELS: Record<string, string> = {
 };
 
 /** A posting as read from a source, before it is scored. `description` is the full cleaned text. */
-type Candidate = {
-  title: string;
-  company: string;
-  type?: OpportunityType;
+type Candidate = CandidateLike & {
   sourceId: string;
   sourceLabel: string;
-  postedAt: Date;
-  description: string;
-  fallbackSignals: string;
-  budget: string | null;
   location: string | null;
-  url: string;
 };
 
 const clean = (html: unknown) => stripHtml(String(html ?? "").slice(0, MAX_TEXT_CHARS));
-
-function inferOpportunityType(title: string, description: string): OpportunityType {
-  const text = `${title} ${description}`.toLowerCase();
-  if (text.includes("freelance") || text.includes("part-time") || text.includes("gig")) {
-    return "freelance";
-  }
-  if (text.includes("contract") || text.includes("project") || text.includes("consultant") || text.includes("rfp")) {
-    return "client_project";
-  }
-  return "job_posting";
-}
-
-function getTimeLimitMs(postedWithin: "any" | "24h" | "7d" | "30d"): number {
-  const H = 3_600_000;
-  switch (postedWithin) {
-    case "24h":
-      return 24 * H;
-    case "7d":
-      return 7 * 24 * H;
-    case "30d":
-      return 30 * 24 * H;
-    case "any":
-    default:
-      return Infinity;
-  }
-}
 
 /* ───────────────────────── reading the portals ───────────────────────── */
 
@@ -111,6 +83,15 @@ const FRESH_MS = 10 * 60_000; // reuse a portal's answer for 10 minutes
 const STALE_OK_MS = 6 * 3_600_000; // ...and if the portal is down, fall back to its last good answer for 6 hours
 const cache = new Map<string, { at: number; items: Candidate[] }>();
 const lastGood = new Map<string, { at: number; items: Candidate[] }>();
+
+/** A date from a source, or null when it is missing or not a real date (never an invented one). */
+const toDate = (value: unknown, unit: "ms" | "s" = "ms"): Date | null => {
+  if (value === undefined || value === null || value === "") return null;
+  const n = typeof value === "number" ? value : Number.isFinite(Number(value)) && /^\d+$/.test(String(value)) ? Number(value) : NaN;
+  const d = Number.isNaN(n) ? new Date(String(value)) : new Date(unit === "s" && n < 1e12 ? n * 1000 : n);
+  return Number.isFinite(d.getTime()) ? d : null;
+};
+const list = (v: unknown): string[] => (Array.isArray(v) ? v.map((x) => String(x ?? "")).filter(Boolean) : typeof v === "string" && v ? [v] : []);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const enc = encodeURIComponent;
@@ -162,13 +143,15 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
     ],
     parse: (data: { jobs?: Array<any> }, now) =>
       (Array.isArray(data?.jobs) ? data.jobs : []).map((j) => ({
-        title: String(j.jobTitle || "Remote Developer"),
-        company: String(j.companyName || "Client Partner"),
+        title: String(j.jobTitle || "Opportunity"),
+        company: String(j.companyName || "Company"),
         sourceId: "jobicy",
         sourceLabel: SOURCE_LABELS.jobicy,
-        postedAt: j.pubDate ? new Date(j.pubDate) : new Date(now - 12 * 3600_000),
+        postedAt: toDate(j.pubDate),
+        employmentType: list(j.jobType).join(" "),
+        tags: [...list(j.jobIndustry), ...list(j.jobLevel)],
         description: clean(j.jobDescription || j.jobExcerpt),
-        fallbackSignals: "Seeking technical engineering partner for systems integration.",
+        fallbackSignals: "Posting matched your business keywords.",
         budget:
           j.annualSalaryMin && j.annualSalaryMax
             ? `${j.salaryCurrency || "$"}${Math.round(j.annualSalaryMin / 1000)}k-${Math.round(j.annualSalaryMax / 1000)}k`
@@ -183,13 +166,15 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
     requests: () => [1, 2, 3].map((page) => ({ url: `https://www.arbeitnow.com/api/job-board-api?page=${page}`, kind: "json" as const })),
     parse: (data: { data?: Array<any> }, now) =>
       (Array.isArray(data?.data) ? data.data : []).map((j) => ({
-        title: String(j.title || "Software Solutions Specialist"),
-        company: String(j.company_name || "Logistics Partner"),
+        title: String(j.title || "Opportunity"),
+        company: String(j.company_name || "Company"),
         sourceId: "arbeitnow",
         sourceLabel: SOURCE_LABELS.arbeitnow,
-        postedAt: j.created_at ? new Date(j.created_at * 1000) : new Date(now - 24 * 3600_000),
+        postedAt: toDate(j.created_at, "s"),
+        employmentType: list(j.job_types).join(" "),
+        tags: list(j.tags),
         description: clean(j.description),
-        fallbackSignals: "Contract engagement for deploying AI integration pipelines.",
+        fallbackSignals: "Posting matched your business keywords.",
         budget: null,
         location: j.location || "Remote",
         url: j.url || "https://www.arbeitnow.com",
@@ -204,13 +189,15 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
     ],
     parse: (data: { jobs?: Array<any> }, now) =>
       (Array.isArray(data?.jobs) ? data.jobs : []).map((j) => ({
-        title: String(j.title || "Automation Specialist"),
+        title: String(j.title || "Opportunity"),
         company: String(j.company_name || "Client"),
         sourceId: "remotive",
         sourceLabel: SOURCE_LABELS.remotive,
-        postedAt: j.publication_date ? new Date(j.publication_date) : new Date(now - 16 * 3600_000),
+        postedAt: toDate(j.publication_date),
+        employmentType: String(j.job_type || "").replace(/_/g, " "),
+        tags: [...list(j.tags), ...list(j.category)],
         description: clean(j.description),
-        fallbackSignals: "Looking for an implementation partner for workflows and automation.",
+        fallbackSignals: "Posting matched your business keywords.",
         budget: j.salary || null,
         location: j.candidate_required_location || "Remote",
         url: j.url || "https://remotive.com",
@@ -222,13 +209,14 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
     requests: () => [{ url: "https://remoteok.com/api", kind: "json" }],
     parse: (data: Array<any>, now) =>
       (Array.isArray(data) ? data.filter((item) => item && item.position) : []).map((j) => ({
-        title: String(j.position || "AI & Automation Developer"),
-        company: String(j.company || "Technology Partner"),
+        title: String(j.position || "Opportunity"),
+        company: String(j.company || "Company"),
         sourceId: "remoteok",
         sourceLabel: SOURCE_LABELS.remoteok,
-        postedAt: j.date ? new Date(j.date) : new Date(now - 20 * 3600_000),
+        postedAt: toDate(j.date),
+        tags: list(j.tags),
         description: clean(j.description),
-        fallbackSignals: "Hiring partner or specialist for remote system integrations.",
+        fallbackSignals: "Posting matched your business keywords.",
         budget: j.salary_min && j.salary_max ? `$${Math.round(j.salary_min / 1000)}k-$${Math.round(j.salary_max / 1000)}k` : null,
         location: j.location || "Remote",
         url: j.url || `https://remoteok.com/remote-jobs/${j.id}`,
@@ -265,7 +253,8 @@ const SOURCE_DEFS: Record<string, SourceDef> = {
           company,
           sourceId: "weworkremotely",
           sourceLabel: SOURCE_LABELS.weworkremotely,
-          postedAt: pubDateMatch ? new Date(pubDateMatch[1]) : new Date(now - 24 * 3600_000),
+          postedAt: toDate(pubDateMatch?.[1]?.trim()),
+          employmentType: stripHtml(itemContent.match(/<type>(.*?)<\/type>/i)?.[1] || ""),
           description: clean(descMatch?.[1] || descMatch?.[2] || ""),
           fallbackSignals: "Contract or remote opportunity posted on We Work Remotely.",
           budget: null,
@@ -284,11 +273,11 @@ async function fetchTavilySource(sourceId: "sam_gov" | "company_sites", input: S
   if (!env.TAVILY_API_KEY) {
     throw new Error(sourceId === "sam_gov" ? "SAM.gov live search requires TAVILY_API_KEY in .env" : "Company sites live crawler requires TAVILY_API_KEY in .env");
   }
-  const query =
-    sourceId === "sam_gov"
-      ? `site:sam.gov ${input.keywords.join(" ")} "solicitation" OR "contract"`
-      : `${input.keywords.join(" ")} "request for proposal" OR "we are hiring" OR "looking for agency"`;
-  const results = await tavilySearch({ query, maxResults: 4 });
+  const keywordQuery = buildWebQuery(input.keywords);
+  const query = sourceId === "sam_gov" ? `site:sam.gov ${keywordQuery}` : keywordQuery;
+  // the web search is limited to the chosen time window at the source, so a result without a date can still be trusted to be inside it
+  const timeRange = tavilyRange(input.postedWithin);
+  const results = await tavilySearch({ query, maxResults: 8, ...(timeRange ? { timeRange } : {}) });
   return results.map((item) => {
     let company = sourceId === "sam_gov" ? "Federal Agency (SAM.gov)" : "Company";
     if (sourceId === "company_sites") {
@@ -298,13 +287,15 @@ async function fetchTavilySource(sourceId: "sam_gov" | "company_sites", input: S
         /* keep the default */
       }
     }
+    const date = toDate(item.publishedDate);
     return {
       title: stripHtml(item.title.replace(/\|.*$/g, "")),
       company,
       type: "client_project" as const,
       sourceId,
       sourceLabel: label,
-      postedAt: item.publishedDate ? new Date(item.publishedDate) : new Date(now - (sourceId === "sam_gov" ? 48 : 24) * 3600_000),
+      postedAt: date,
+      windowChecked: !!timeRange,
       description: clean(item.content),
       fallbackSignals: "",
       budget: null,
@@ -403,17 +394,9 @@ export class OpportunitiesService {
       title: `Find opportunities: ${input.keywords.join(", ") || "All public sources"}`,
       context: `${input.sourceIds.length} sources (${input.postedWithin})`,
       run: async () => {
-        // 1. Workspace profile, used for personalised match scoring
-        const org = await prisma.organization.findUnique({
-          where: { id: organizationId },
-          select: { services: true },
-        });
-        const orgServices = org?.services ?? [];
-
         const now = Date.now();
-        const timeLimitMs = getTimeLimitMs(input.postedWithin);
 
-        // 2. Read every selected source at the same time, so one slow portal no longer holds up the rest
+        // 1. Read every selected source at the same time, so one slow portal no longer holds up the rest
         const sourceIds = Array.from(new Set<string>(input.sourceIds));
         const settled = await Promise.allSettled(sourceIds.map((id) => fetchSource(id, input, now)));
 
@@ -433,47 +416,26 @@ export class OpportunitiesService {
           }
         });
 
-        // 3. Score every posting on its own merits and keep only the real matches
-        const seen = new Set<string>();
-        const matches: Array<Candidate & { type: OpportunityType; relevance: number; signals: string }> = [];
-        for (const c of candidates) {
-          if (!Number.isFinite(c.postedAt.getTime()) || c.postedAt.getTime() > now) continue;
-          if (now - c.postedAt.getTime() > timeLimitMs) continue;
-
-          const type = c.type ?? inferOpportunityType(c.title, c.description);
-          if (!input.types.includes(type)) continue;
-          if (!matchesAnyKeyword(input.keywords, c.title, c.description)) continue;
-
-          const { score } = scoreOpportunity({
-            title: c.title,
-            body: c.description,
-            keywords: input.keywords,
-            services: orgServices,
-            postedAt: c.postedAt,
-            hasBudget: !!c.budget,
-            now,
-          });
-          if (score < input.minRelevance) continue;
-
-          const key = c.url || `${c.title}|${c.company}`;
-          const altKey = `${c.title.toLowerCase()}|${c.company.toLowerCase()}`;
-          if (seen.has(key) || seen.has(altKey)) continue;
-          seen.add(key);
-          seen.add(altKey);
-
-          matches.push({
-            ...c,
-            type,
-            relevance: score,
-            signals: buildExcerpt(c.description, input.keywords) || c.fallbackSignals,
-          });
+        // 2. Apply every filter (date, type, keywords, minimum match), drop duplicates and what the team dismissed
+        //    earlier, and keep only the best 20.
+        const dismissed = await this.opportunitiesRepository.dismissedKeys(organizationId);
+        const excluded = new Set<string>();
+        for (const d of dismissed) {
+          excluded.add(`${d.title.trim().toLowerCase()}|${d.company.trim().toLowerCase()}`);
+          if (d.url) excluded.add(`url:${d.url.trim().toLowerCase().replace(/[#?].*$/, "").replace(/\/+$/, "")}`);
         }
+        const { items: best, totalMatches } = selectOpportunities(candidates, {
+          keywords: input.keywords,
+          matchMode: input.matchMode,
+          types: input.types,
+          minRelevance: input.minRelevance,
+          postedWithin: input.postedWithin,
+          now,
+          excluded,
+          limit: MAX_RESULTS,
+        });
 
-        matches.sort((a, b) => b.relevance - a.relevance || b.postedAt.getTime() - a.postedAt.getTime());
-        const best = matches;
-
-        // 4. Store only those matches (a few at a time) so saves and dismissals persist and teammates see the same list
-        const keepIds: string[] = [];
+        // 3. Store only those matches so saves and dismissals persist and teammates see the same list
         const resultRows: Awaited<ReturnType<OpportunitiesRepository["upsertOpportunity"]>>[] = [];
         for (let i = 0; i < best.length; i += 10) {
           const rows = await Promise.all(
@@ -494,19 +456,24 @@ export class OpportunitiesService {
               }),
             ),
           );
-          keepIds.push(...rows.map((r) => r.id));
           resultRows.push(...rows);
         }
+        // the upsert can land two postings on one row (same url or title + company): list each row once, best first
+        const rows = [...new Map(resultRows.map((r) => [r.id, r])).values()].sort(
+          (a, b) => b.relevance - a.relevance || b.postedAt.getTime() - a.postedAt.getTime() || a.title.localeCompare(b.title),
+        );
+        const keepIds = rows.map((r) => r.id);
 
-        // 5. This search replaces the previous untouched results. Saved and dismissed ones always stay.
+        // 4. This search replaces the previous untouched results. Saved and dismissed ones always stay.
         //    Skipped when every source failed, so a network blip never empties the list.
         if (succeeded > 0) {
           await this.opportunitiesRepository.deleteOpenExcept(organizationId, keepIds);
+          await this.opportunitiesRepository.saveLastSearchIds(organizationId, keepIds);
         }
 
-        return { items: resultRows.map(formatRow), failures };
+        return { items: rows.map(formatRow), failures, totalMatches, limit: MAX_RESULTS };
       },
-      output: (result) => `Found ${result.items.length} opportunities matching your criteria (${input.sourceIds.length} sources searched).`,
+      output: (result) => `Showing the top ${result.items.length} of ${result.totalMatches} opportunities matching your criteria (${input.sourceIds.length} sources searched).`,
     });
   }
 
@@ -589,6 +556,13 @@ export class OpportunitiesService {
     if (!opp) throw new AppError("Opportunity not found", 404);
     await this.opportunitiesRepository.deleteById(organizationId, id);
     return { data: { id: opp.id, deleted: true as const } };
+  }
+
+  /** The words the search should start with: taken from the business saved in Onboarding / Settings → Business. */
+  async getBusinessKeywords(organizationId: string) {
+    const org = await prisma.organization.findUnique({ where: { id: organizationId } });
+    const biz = getBusinessProfile(org);
+    return { data: { keywords: startingKeywords(biz.keywords), industry: biz.industry, hasBusinessDetails: biz.hasBusinessDetails } };
   }
 
   async listOpportunities(organizationId: string) {

@@ -13,12 +13,14 @@ import { currentRole } from "@/lib/permissions";
 import { cn } from "cn";
 import { NotificationsSheet } from "@/features/notifications/components/notifications-sheet";
 import { useNotifications } from "@/features/notifications/store";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 
 export function Topbar({ onMenuClick }: { onMenuClick: () => void }) {
   const router = useRouter();
   const listId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query, 250);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -27,7 +29,7 @@ export function Topbar({ onMenuClick }: { onMenuClick: () => void }) {
 
   // Global search: as you type it suggests matching pages and tabs ("team" -> Settings > Team); the last row searches Leads.
   // The role is read here (client only, after typing starts) because it comes from localStorage.
-  const items = useMemo(() => (open ? buildSuggestions(query, currentRole()) : []), [query, open]);
+  const items = useMemo(() => (open ? buildSuggestions(debouncedQuery, currentRole()) : []), [debouncedQuery, open]);
   const showList = open && items.length > 0;
 
   const reset = () => {
@@ -67,7 +69,9 @@ export function Topbar({ onMenuClick }: { onMenuClick: () => void }) {
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!query.trim() || searching) return;
-    void choose(items[active] ?? items[0], query);
+    // Enter right after typing: the suggestion list may still be catching up, so work it out from what is typed now.
+    const current = debouncedQuery === query ? items : buildSuggestions(query, currentRole());
+    void choose(current[debouncedQuery === query ? active : 0] ?? current[0], query);
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {

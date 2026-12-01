@@ -18,6 +18,7 @@ import { LeadAvatar } from "./lead-avatar";
 import { useRole } from "@/lib/use-role";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { TONES } from "@/features/settings/components/settings-ui";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 
 const FILTERS: { value: LeadStage | "ALL"; label: string; color?: string }[] = [
   { value: "ALL", label: "All leads" },
@@ -67,6 +68,8 @@ export function LeadsPage() {
   const [syncedStageParam, setSyncedStageParam] = useState(requestedStage);
   const [query, setQuery] = useState(requestedSearch);
   const [syncedSearchParam, setSyncedSearchParam] = useState(requestedSearch);
+  /** the list is searched once the person pauses typing, not on every keystroke */
+  const debouncedQuery = useDebouncedValue(query, 400);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [open, setOpen] = useState(false);
@@ -92,25 +95,25 @@ export function LeadsPage() {
   const load = useCallback(async () => {
     setLoading(true); setLoadError("");
     try {
-      const result = await fetchLeads(query, stage === "ALL" ? undefined : stage);
+      const result = await fetchLeads(debouncedQuery, stage === "ALL" ? undefined : stage);
       setLeads(result.leads); setCounts(result.counts);
     } catch (e) { setLoadError(errorText(e)); }
     finally { setLoading(false); }
-  }, [query, stage]);
+  }, [debouncedQuery, stage]);
   // Show the spinner as soon as the search or stage filter changes (adjusting state while rendering, not inside an effect).
-  const [loadedFilter, setLoadedFilter] = useState({ query, stage });
-  if (loadedFilter.query !== query || loadedFilter.stage !== stage) { setLoadedFilter({ query, stage }); setLoading(true); setLoadError(""); }
+  const [loadedFilter, setLoadedFilter] = useState({ query: debouncedQuery, stage });
+  if (loadedFilter.query !== debouncedQuery || loadedFilter.stage !== stage) { setLoadedFilter({ query: debouncedQuery, stage }); setLoading(true); setLoadError(""); }
   useEffect(() => {
     let current = true;
     (async () => {
       try {
-        const result = await fetchLeads(query, stage === "ALL" ? undefined : stage);
+        const result = await fetchLeads(debouncedQuery, stage === "ALL" ? undefined : stage);
         if (current) { setLeads(result.leads); setCounts(result.counts); }
       } catch (e) { if (current) setLoadError(errorText(e)); }
       finally { if (current) setLoading(false); }
     })();
     return () => { current = false; };
-  }, [query, stage]);
+  }, [debouncedQuery, stage]);
 
   const visible = leads;
   const exportCsv = () => {

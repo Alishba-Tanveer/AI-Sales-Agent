@@ -24,6 +24,7 @@ import { syncMailboxNow } from "@/features/mailbox/api";
 import { useMailbox } from "@/features/mailbox/use-mailbox";
 import { SendEmailDialog } from "@/features/mailbox/components/send-email-dialog";
 import { IntentBadge } from "@/features/mailbox/components/intent-badge";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 
 const errorText = (e: unknown) => e instanceof Error ? e.message : "Something went wrong.";
 const channelBadge = (channel: "EMAIL" | "LINKEDIN") => TONES[channel === "EMAIL" ? "success" : "info"].tile;
@@ -42,6 +43,8 @@ export function InboxPage() {
   const [deleteThreadOpen, setDeleteThreadOpen] = useState(false);
   const [thread, setThread] = useState<LeadCommunication[]>([]);
   const [query, setQuery] = useState("");
+  /** the list is searched once the person pauses typing, not on every keystroke */
+  const debouncedQuery = useDebouncedValue(query, 400);
   const [loading, setLoading] = useState(true);
   const [loadingThread, setLoadingThread] = useState(false);
   const [error, setError] = useState("");
@@ -63,33 +66,33 @@ export function InboxPage() {
   useEffect(() => {
     if (!mailboxReady) return;
     const timer = setInterval(() => {
-      void fetchInbox(query).then(setItems).catch(() => {});
+      void fetchInbox(debouncedQuery).then(setItems).catch(() => {});
       if (selectedId) void fetchThread(selectedId).then((result) => setThread(result.thread)).catch(() => {});
     }, 60_000);
     return () => clearInterval(timer);
-  }, [mailboxReady, query, selectedId]);
+  }, [mailboxReady, debouncedQuery, selectedId]);
 
   const load = useCallback(async () => {
     setLoading(true); setError("");
-    try { setItems(await fetchInbox(query)); }
+    try { setItems(await fetchInbox(debouncedQuery)); }
     catch (e) { setError(errorText(e)); }
     finally { setLoading(false); }
-  }, [query]);
+  }, [debouncedQuery]);
   // A new request from the top bar clears the list filter so the person is always in the list.
   const [seenRequest, setSeenRequest] = useState(requestKey);
   if (seenRequest !== requestKey) { setSeenRequest(requestKey); if (requestKey && query) setQuery(""); }
   // Show the spinner as soon as the search changes (adjusting state while rendering, not inside an effect).
-  const [loadedQuery, setLoadedQuery] = useState(query);
-  if (loadedQuery !== query) { setLoadedQuery(query); setLoading(true); setError(""); }
+  const [loadedQuery, setLoadedQuery] = useState(debouncedQuery);
+  if (loadedQuery !== debouncedQuery) { setLoadedQuery(debouncedQuery); setLoading(true); setError(""); }
   useEffect(() => {
     let current = true;
     (async () => {
-      try { const next = await fetchInbox(query); if (current) setItems(next); }
+      try { const next = await fetchInbox(debouncedQuery); if (current) setItems(next); }
       catch (e) { if (current) setError(errorText(e)); }
       finally { if (current) setLoading(false); }
     })();
     return () => { current = false; };
-  }, [query]);
+  }, [debouncedQuery]);
   useEffect(() => { void fetchLeads().then((result) => setLeads(result.leads)).catch(() => {}); }, []);
 
   /** Opens the one conversation for this person. The thread holds their replies, your drafts and what you sent. */
@@ -122,7 +125,7 @@ export function InboxPage() {
     catch { toast.error("Could not copy the reply. Select the text and copy it manually."); }
   };
   const markSent = async (message: LeadCommunication) => {
-    try { const next = await markReplySent(message.id); setThread((current) => current.map((item) => item.id === next.id ? next : item)); setItems(await fetchInbox(query)); toast.success("Marked sent. The lead stage and timeline are updated."); }
+    try { const next = await markReplySent(message.id); setThread((current) => current.map((item) => item.id === next.id ? next : item)); setItems(await fetchInbox(debouncedQuery)); toast.success("Marked sent. The lead stage and timeline are updated."); }
     catch (e) { toast.error(errorText(e)); }
   };
   const removeThread = async () => {
@@ -132,7 +135,7 @@ export function InboxPage() {
   };
   const logReply = async (input: { leadId: string; channel: "EMAIL" | "LINKEDIN"; subject?: string; body: string }) => {
     setSaving(true);
-    try { const message = await recordInbound(input); setLogOpen(false); const refreshed = await fetchInbox(query); setItems(refreshed); const item = refreshed.find((candidate) => candidate.lead.id === message.leadId); if (item) await selectMessage(item); toast.success("Reply added to the conversation."); }
+    try { const message = await recordInbound(input); setLogOpen(false); const refreshed = await fetchInbox(debouncedQuery); setItems(refreshed); const item = refreshed.find((candidate) => candidate.lead.id === message.leadId); if (item) await selectMessage(item); toast.success("Reply added to the conversation."); }
     catch (e) { toast.error(errorText(e)); }
     finally { setSaving(false); }
   };
@@ -144,7 +147,7 @@ export function InboxPage() {
     try {
       const message = await recordInbound({ leadId: selected.lead.id, channel: newChannel, subject: newChannel === "EMAIL" ? newSubject : undefined, body: newReply });
       setNewReply(""); setNewSubject("");
-      const refreshed = await fetchInbox(query); setItems(refreshed);
+      const refreshed = await fetchInbox(debouncedQuery); setItems(refreshed);
       const item = refreshed.find((candidate) => candidate.lead.id === message.leadId);
       if (item) await selectMessage(item, true);
       toast.success(`${selected.lead.name}’s reply added to the conversation.`);
@@ -157,7 +160,7 @@ export function InboxPage() {
     try {
       const { result, mailbox: next } = await syncMailboxNow();
       setMailbox(next);
-      setItems(await fetchInbox(query));
+      setItems(await fetchInbox(debouncedQuery));
       if (selected) { try { setThread((await fetchThread(selected.id)).thread); } catch { /* keep what is shown */ } }
       toast.success(result.baseline ? "Mailbox linked. Replies that arrive from now on will appear here." : result.imported ? `${result.imported} new ${result.imported === 1 ? "reply" : "replies"} added${result.drafted ? `, ${result.drafted} ${result.drafted === 1 ? "draft" : "drafts"} ready for your approval` : ""}.` : "No new replies.");
     } catch (e) { toast.error(errorText(e)); void reloadMailbox(); }
@@ -195,7 +198,7 @@ export function InboxPage() {
         </div>
       </>}</div>
     </section>
-    <SendEmailDialog draft={sendTarget} leadName={selected?.lead.name ?? ""} leadEmail={selected?.lead.email ?? null} testRedirectTo={mailbox?.testRedirectTo} onClose={() => setSendTarget(null)} onSent={(next) => { setThread((current) => current.map((item) => item.id === next.id ? next : item)); void fetchInbox(query).then(setItems).catch(() => {}); }}/>
+    <SendEmailDialog draft={sendTarget} leadName={selected?.lead.name ?? ""} leadEmail={selected?.lead.email ?? null} testRedirectTo={mailbox?.testRedirectTo} onClose={() => setSendTarget(null)} onSent={(next) => { setThread((current) => current.map((item) => item.id === next.id ? next : item)); void fetchInbox(debouncedQuery).then(setItems).catch(() => {}); }}/>
     <LogReplyDialog open={logOpen} busy={saving} leads={leads} onClose={() => setLogOpen(false)} onSave={logReply}/>
     <ConfirmActionDialog open={deleteThreadOpen} onOpenChange={setDeleteThreadOpen} title={`Delete conversation with ${selected?.lead.name ?? "this lead"}?`} description="This permanently removes the messages in this conversation." onConfirm={removeThread} />
   </main>;

@@ -53,7 +53,63 @@ export function hasValidSession() {
   }
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Request guard: stops repeated clicks / key presses from flooding the API */
+/* ------------------------------------------------------------------ */
+
+/** Identical write requests that are still running share one network call (a double-click or 100 clicks sends one). */
+const inFlight = new Map<string, Promise<unknown>>();
+
+type Limit = { max: number; windowMs: number; cooldownMs: number };
+/** Sign-in, sign-up, password reset and code checks are limited hardest. */
+const AUTH_LIMIT: Limit = { max: 5, windowMs: 60_000, cooldownMs: 30_000 };
+/** Every other write (POST / PUT / PATCH / DELETE) to the same endpoint. */
+const WRITE_LIMIT: Limit = { max: 8, windowMs: 10_000, cooldownMs: 5_000 };
+
+const attempts = new Map<string, { times: number[]; blockedUntil: number }>();
+
+/** Throws a friendly 429 when the same endpoint has been called too often; otherwise records the attempt. */
+function checkLimit(key: string, limit: Limit) {
+  const now = Date.now();
+  const entry = attempts.get(key) ?? { times: [], blockedUntil: 0 };
+  if (entry.blockedUntil > now) {
+    const wait = Math.ceil((entry.blockedUntil - now) / 1000);
+    throw new ApiError(`Too many attempts. Please wait ${wait} second${wait === 1 ? "" : "s"} and try again.`, 429, { retryAfter: wait });
+  }
+  entry.times = entry.times.filter((t) => now - t < limit.windowMs);
+  if (entry.times.length >= limit.max) {
+    entry.blockedUntil = now + limit.cooldownMs;
+    entry.times = [];
+    attempts.set(key, entry);
+    const wait = Math.ceil(limit.cooldownMs / 1000);
+    throw new ApiError(`Too many attempts. Please wait ${wait} seconds and try again.`, 429, { retryAfter: wait });
+  }
+  entry.times.push(now);
+  attempts.set(key, entry);
+}
+
+/** Polling and background refreshes are not user clicks, so they are never limited. */
+const UNGUARDED = ["/api/activity", "/api/notifications", "/api/auth/logout"];
+
 export async function api<T>(path: string, init: RequestInit & { keepSessionOn401?: boolean } = {}): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const guarded = method !== "GET" && !UNGUARDED.some((p) => path.startsWith(p));
+  if (!guarded) return send<T>(path, init);
+
+  const route = path.split("?")[0];
+  const key = `${method} ${path}|${typeof init.body === "string" ? init.body : ""}`;
+  const running = inFlight.get(key);
+  if (running) return running as Promise<T>; // the same request is already on its way: do not send it again
+
+  checkLimit(`${method} ${route}`, route.startsWith("/api/auth/") ? AUTH_LIMIT : WRITE_LIMIT);
+
+  const promise = send<T>(path, init).finally(() => inFlight.delete(key));
+  inFlight.set(key, promise);
+  return promise;
+}
+
+async function send<T>(path: string, init: RequestInit & { keepSessionOn401?: boolean } = {}): Promise<T> {
   const { keepSessionOn401, ...fetchInit } = init;
   const token = tokenStore.get();
   const method = (fetchInit.method ?? "GET").toUpperCase();

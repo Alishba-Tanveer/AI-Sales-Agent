@@ -15,6 +15,7 @@ import { addLeadToCrm, createLead, deleteLeads, fetchLeads, fetchStrategy, impor
 import { copyText, linkedinMessageUrl, normalizeLinkedInProfileUrl, personSearchUrl } from "../links";
 import type { Lead, OutreachStrategy } from "../types";
 import { ConfirmDialog, HowItWorksDialog, IconTile, LinkButton, PageHeader, TabBar, fmtDate } from "./linkedin-ui";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 
 type TabId = "engaged" | "buyers" | "pending" | "connected";
 export const CONNECTION_LISTS: TabId[] = ["engaged", "buyers", "pending", "connected"];
@@ -80,6 +81,7 @@ export function Connections({ initialTab = "engaged" }: { initialTab?: TabId }) 
   const [detail, setDetail] = useState<Lead | null>(null);
   const [confirm, setConfirm] = useState<{ kind: "withdraw" | "connected" | "delete" | "bulk-delete"; lead?: Lead } | null>(null);
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query, 300);
 
   useEffect(() => {
     let live = true;
@@ -130,7 +132,7 @@ export function Connections({ initialTab = "engaged" }: { initialTab?: TabId }) 
   const pending = all.filter((l) => l.status === "pending");
   const connected = all.filter((l) => l.status === "connected");
   const tabRows = { engaged, buyers, pending, connected }[tab];
-  const q = query.trim().toLowerCase();
+  const q = debouncedQuery.trim().toLowerCase();
   const rows = q ? tabRows.filter((l) => [l.name, l.role, l.company, l.reason, l.url].some((v) => String(v ?? "").toLowerCase().includes(q))) : tabRows;
 
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));

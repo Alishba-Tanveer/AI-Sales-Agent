@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Download, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -8,9 +8,11 @@ import { OptionSelect } from "@/components/ui/option-select";
 import { Reveal } from "@/features/overview/components/reveal";
 import { TONES } from "@/features/settings/components/settings-ui";
 import { useNow } from "@/lib/use-now";
-import { DEFAULT_FILTERS, PAGE_SIZE } from "../constants";
+import { DEFAULT_FILTERS, MAX_KEYWORDS, MAX_RESULTS, PAGE_SIZE } from "../constants";
 import { accentAt, exportOpportunitiesCsv, sortOpportunities } from "../format";
 import { useOpportunities, getCachedOpportunityFilters } from "../hooks";
+import { fetchBusinessKeywords } from "../api";
+import { businessKeywordsChanged } from "../storage";
 import type { SearchFilters, SortKey } from "../types";
 import { FilterPanel } from "./filter-panel";
 import { OpportunityCard } from "./opportunity-card";
@@ -28,12 +30,35 @@ export function OpportunitiesPage() {
   const { state, run, retry, busy, save, dismiss, restore, remove } = useOpportunities();
   const [filters, setFilters] = useState<SearchFilters>(() => getCachedOpportunityFilters() ?? DEFAULT_FILTERS);
   const [sort, setSort] = useState<SortKey>("relevance");
+  /** keywords from the business saved in Onboarding / Settings → Business; they fill the filters and the suggestion chips */
+  const [businessKeywords, setBusinessKeywords] = useState<string[]>([]);
   /** only this many cards are drawn; "Show more" adds PAGE_SIZE at a time */
   const [visible, setVisible] = useState(PAGE_SIZE);
 
+  useEffect(() => {
+    let live = true;
+    fetchBusinessKeywords()
+      .then(({ keywords }) => {
+        if (!live) return;
+        setBusinessKeywords(keywords);
+        if (keywords.length === 0) return;
+        // first visit, or the business changed in Settings: start from the business keywords. Otherwise keep the person's edits.
+        setFilters((prev) => (businessKeywordsChanged(keywords) || prev.keywords.length === 0 ? { ...prev, keywords: keywords.slice(0, MAX_KEYWORDS) } : prev));
+      })
+      .catch(() => {
+        /* keywords can still be typed by hand */
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
   const items = useMemo(() => (state.status === "success" ? sortOpportunities(state.items, sort) : []), [state, sort]);
   // dismissed cards stay visible (faded, with Restore) but do not count as "found"
-  const active = items.length;
+  const active = items.filter((o) => o.status !== "dismissed").length;
+  // the server keeps only the best 20; when more postings matched, say so
+  const totalMatches = state.status === "success" ? state.totalMatches : undefined;
+  const capped = totalMatches !== undefined && totalMatches > items.length;
   const shown = items.slice(0, visible);
   const remaining = items.length - shown.length;
 
@@ -45,7 +70,7 @@ export function OpportunitiesPage() {
     setVisible(PAGE_SIZE);
   }
 
-  const reset = () => setFilters(DEFAULT_FILTERS);
+  const reset = () => setFilters({ ...DEFAULT_FILTERS, keywords: businessKeywords.slice(0, 8) });
   const search = () => {
     // with no keyword every posting used to match, so clearing the keywords and searching listed everything again
     if (filters.keywords.length === 0) {
@@ -74,7 +99,7 @@ export function OpportunitiesPage() {
         </Reveal>
 
         <Reveal delay={80} className="flex flex-col items-start gap-5 lg:flex-row">
-          <FilterPanel filters={filters} onChange={setFilters} onSearch={search} searching={state.status === "loading"} />
+          <FilterPanel filters={filters} onChange={setFilters} onSearch={search} onReset={reset} searching={state.status === "loading"} suggestions={businessKeywords} />
 
           <section aria-live="polite" className="flex w-full min-w-0 flex-1 flex-col gap-3">
             {state.status === "idle" && <OpportunitiesIntro onLaunch={search} />}
@@ -93,9 +118,9 @@ export function OpportunitiesPage() {
                       <div className="flex items-center gap-3">
                         <span className="size-2 rounded-full bg-primary" aria-hidden />
                         <p className="text-sm font-semibold text-foreground">
-                          Found {active} {active === 1 ? "matching opportunity" : "matching opportunities"}
+                          {capped ? `Top ${items.length} of ${totalMatches} matching opportunities` : `Found ${active} ${active === 1 ? "matching opportunity" : "matching opportunities"}`}
                           <span className="ml-2 text-xs font-normal text-muted-foreground">
-                            {remaining > 0 ? `showing ${shown.length} of ${items.length} · ` : ""}shared with your team
+                            {remaining > 0 ? `showing ${shown.length} of ${items.length} · ` : ""}best {MAX_RESULTS} per search · shared with your team
                           </span>
                         </p>
                       </div>

@@ -3,6 +3,7 @@ import { TeamRepository } from "./team.repository";
 import { TeamService } from "./team.service";
 import { TeamController } from "./team.controller";
 import { requireAuth } from "../../middleware/auth";
+import { inviteLimiter } from "../../middleware/rate-limit";
 
 const teamRepository = new TeamRepository();
 const teamService = new TeamService(teamRepository);
@@ -21,12 +22,12 @@ router.patch("/members/:id", requireAuth, teamController.updateMemberRole);
 router.delete("/members/:id", requireAuth, teamController.removeMember);
 
 /* Invitations */
-router.post("/invitations", requireAuth, teamController.createInvitation);
+router.post("/invitations", requireAuth, inviteLimiter, teamController.createInvitation);
 // Public: the person opening the emailed link is not signed in yet.
 router.post("/invitations/accept", teamController.acceptInvitation);
 router.get("/invitations/accept", teamController.lookupInvitation); // ?token=...
 router.get("/invitations/:token", teamController.lookupInvitation);
-router.post("/invitations/:id/resend", requireAuth, teamController.resendInvitation);
+router.post("/invitations/:id/resend", requireAuth, inviteLimiter, teamController.resendInvitation);
 router.delete("/invitations/:id", requireAuth, teamController.revokeInvitation);
 
 export const teamRoutes = router;

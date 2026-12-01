@@ -39,3 +39,9 @@ export async function setDismissed(o: Opportunity, dismissed: boolean): Promise<
     method: "POST",
   });
 }
+
+/** GET /api/opportunities/keywords -> keywords taken from the business saved in Onboarding / Settings → Business */
+export async function fetchBusinessKeywords(): Promise<{ keywords: string[]; industry: string; hasBusinessDetails: boolean }> {
+  const res = await api<{ data: { keywords: string[]; industry: string; hasBusinessDetails: boolean } }>("/api/opportunities/keywords");
+  return res.data;
+}

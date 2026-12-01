@@ -17,11 +17,15 @@ export type SortKey = "relevance" | "newest" | "company";
 
 export type PostedWithin = "any" | "24h" | "7d" | "30d";
 
+/** "any": a posting needs at least one of the keywords. "all": it needs every keyword. */
+export type MatchMode = "any" | "all";
+
 /** What the person picks in the filter panel. Sent to POST /api/opportunities/search. */
 export type SearchFilters = {
   keywords: string[];
   sourceIds: string[];
   types: OpportunityType[];
+  matchMode: MatchMode;
   /** 0-100. Opportunities scoring lower are left out. */
   minRelevance: number;
   postedWithin: PostedWithin;
@@ -60,6 +64,10 @@ export type Opportunity = {
 export type SourceFailure = { sourceId: string; label: string; reason: string };
 
 export type SearchResult = {
+  /** the best matches, highest first, at most `limit` (20) */
   items: Opportunity[];
   failures: SourceFailure[];
+  /** how many postings matched every filter before only the best 20 were kept */
+  totalMatches?: number;
+  limit?: number;
 };

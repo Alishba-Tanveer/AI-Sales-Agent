@@ -39,7 +39,11 @@ export function sortOpportunities(items: Opportunity[], sort: SortKey) {
 
 export function exportOpportunitiesCsv(items: Opportunity[]) {
   const fields = ["title", "company", "type", "sourceLabel", "relevance", "budget", "location", "postedAt", "status", "url"] as const;
-  const escape = (v: unknown) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+  // a cell that starts with = + - @ would run as a formula in Excel, so it is prefixed with an apostrophe
+  const escape = (v: unknown) => {
+    const text = String(v ?? "");
+    return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replaceAll('"', '""')}"`;
+  };
   const csv = [fields.join(","), ...items.map((o) => fields.map((f) => escape(o[f])).join(","))].join("\r\n");
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
