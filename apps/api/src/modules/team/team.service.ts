@@ -202,7 +202,7 @@ export class TeamService {
         token: invitation.token,
       });
       if (!sent) {
-        error = "email sending is not set up on the server (SMTP_USER / SMTP_PASS)";
+        error = "email sending is not set up on the server (set SMTP_USER / SMTP_PASS, or RESEND_API_KEY)";
       }
     } catch (mailErr) {
       console.error("[MAILER ERROR] Failed to deliver team invitation email:", mailErr);

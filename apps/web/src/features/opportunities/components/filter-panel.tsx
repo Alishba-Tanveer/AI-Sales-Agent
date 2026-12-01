@@ -5,12 +5,11 @@ import { CalendarClock, Check, Gauge, Globe, Layers, Loader2, Search, ShieldChec
 import { Button } from "@/components/ui/button";
 import { OptionSelect } from "@/components/ui/option-select";
 import { cn } from "cn";
-import { DEFAULT_FILTERS, KEYWORD_SUGGESTIONS, POSTED_OPTIONS, SOURCES, SOURCE_GROUP_LABEL, TYPE_META, TYPE_ORDER } from "../constants";
+import { MAX_KEYWORDS, MAX_RESULTS, POSTED_OPTIONS, SOURCES, SOURCE_GROUP_LABEL, TYPE_META, TYPE_ORDER } from "../constants";
 import { ink, tint } from "../format";
-import type { PostedWithin, SearchFilters, SourceGroup } from "../types";
+import type { MatchMode, PostedWithin, SearchFilters, SourceGroup } from "../types";
 
-const GROUPS: SourceGroup[] = ["job_portal"];
-const MAX_KEYWORDS = 8;
+const GROUPS: SourceGroup[] = ["job_portal", "company_site"];
 
 function Pill({ active, color, onClick, children }: { active: boolean; color: string; onClick: () => void; children: React.ReactNode }) {
   return (
@@ -62,7 +61,38 @@ function Section({ icon: Icon, color, title, hint, children }: { icon: LucideIco
   );
 }
 
-function KeywordInput({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+const MATCH_MODES: { value: MatchMode; label: string; hint: string }[] = [
+  { value: "any", label: "Any keyword", hint: "A posting needs at least one of your keywords." },
+  { value: "all", label: "All keywords", hint: "A posting needs every one of your keywords." },
+];
+
+function MatchModeToggle({ value, onChange, disabled }: { value: MatchMode; onChange: (v: MatchMode) => void; disabled: boolean }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <div role="radiogroup" aria-label="How keywords are matched" className={cn("grid grid-cols-2 gap-1 rounded-lg border border-border bg-secondary/40 p-0.5", disabled && "opacity-60")}>
+        {MATCH_MODES.map((m) => (
+          <button
+            key={m.value}
+            type="button"
+            role="radio"
+            aria-checked={value === m.value}
+            disabled={disabled}
+            onClick={() => onChange(m.value)}
+            className={cn(
+              "h-6 cursor-pointer rounded-md text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed",
+              value === m.value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+      <p className="text-[11px] leading-snug text-muted-foreground">{disabled ? "Add two or more keywords to choose how they are matched." : MATCH_MODES.find((m) => m.value === value)?.hint}</p>
+    </div>
+  );
+}
+
+function KeywordInput({ value, onChange, suggestions }: { value: string[]; onChange: (v: string[]) => void; suggestions: string[] }) {
   const [text, setText] = useState("");
   const add = (raw: string) => {
     const t = raw.trim();
@@ -85,7 +115,7 @@ function KeywordInput({ value, onChange }: { value: string[]; onChange: (v: stri
         <input
           id="filter-keywords"
           value={text}
-          placeholder={value.length ? "" : "e.g. AI agents"}
+          placeholder={value.length ? "" : "Add a keyword"}
           aria-label="Add keyword"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -100,7 +130,7 @@ function KeywordInput({ value, onChange }: { value: string[]; onChange: (v: stri
         />
       </div>
       <div className="flex flex-wrap gap-1">
-        {KEYWORD_SUGGESTIONS.filter((s) => !value.some((v) => v.toLowerCase() === s.toLowerCase())).map((s) => (
+        {suggestions.filter((s) => !value.some((v) => v.toLowerCase() === s.toLowerCase())).map((s) => (
           <button key={s} type="button" onClick={() => add(s)} className="cursor-pointer rounded border border-dashed border-border px-1.5 py-px text-[11px] text-muted-foreground transition-colors hover:border-[#A78BFA]/60 hover:text-foreground">
             + {s}
           </button>
@@ -110,7 +140,7 @@ function KeywordInput({ value, onChange }: { value: string[]; onChange: (v: stri
   );
 }
 
-export function FilterPanel({ filters, onChange, onSearch, searching }: { filters: SearchFilters; onChange: (f: SearchFilters) => void; onSearch: () => void; searching: boolean }) {
+export function FilterPanel({ filters, onChange, onSearch, onReset, searching, suggestions }: { filters: SearchFilters; onChange: (f: SearchFilters) => void; onSearch: () => void; onReset: () => void; searching: boolean; suggestions: string[] }) {
   const toggle = <T extends string>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const canSearch = filters.keywords.length > 0 && filters.sourceIds.length > 0 && filters.types.length > 0 && !searching;
 
@@ -118,7 +148,8 @@ export function FilterPanel({ filters, onChange, onSearch, searching }: { filter
     <aside aria-label="Search filters" className="w-full shrink-0 overflow-hidden rounded-xl border border-border bg-card transition-all duration-200 hover:border-primary/30 hover:shadow-lg hover:shadow-primary/5 lg:sticky lg:top-20 lg:w-[280px]">
       <div className="flex flex-col gap-4 p-4">
         <Section icon={Tags} color="#A78BFA" title="Keywords" hint={`${filters.keywords.length}/${MAX_KEYWORDS}`}>
-          <KeywordInput value={filters.keywords} onChange={(keywords) => onChange({ ...filters, keywords })} />
+          <KeywordInput value={filters.keywords} suggestions={suggestions} onChange={(keywords) => onChange({ ...filters, keywords })} />
+          <MatchModeToggle value={filters.matchMode} onChange={(matchMode) => onChange({ ...filters, matchMode })} disabled={filters.keywords.length < 2} />
         </Section>
 
         <Section icon={Globe} color="#38BDF8" title="Sources" hint="Public only">
@@ -171,7 +202,8 @@ export function FilterPanel({ filters, onChange, onSearch, searching }: { filter
           </Button>
           {filters.keywords.length === 0 && <p className="text-xs text-warning">Add at least one keyword.</p>}
           {(filters.sourceIds.length === 0 || filters.types.length === 0) && <p className="text-xs text-warning">Pick at least one source and one type.</p>}
-          <button type="button" onClick={() => onChange(DEFAULT_FILTERS)} className="cursor-pointer self-center text-xs text-muted-foreground transition-colors hover:text-foreground">
+          <p className="text-center text-[11px] text-muted-foreground">Shows the {MAX_RESULTS} best matches per search.</p>
+          <button type="button" onClick={onReset} className="cursor-pointer self-center text-xs text-muted-foreground transition-colors hover:text-foreground">
             Reset filters
           </button>
           <p className="flex items-start gap-1.5 text-[11px] leading-snug text-muted-foreground">

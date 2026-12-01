@@ -10,7 +10,7 @@ import { cn } from "cn";
 import { buildAnalytics, PERIODS, toCsv } from "../compute";
 import { useAnalytics } from "../hooks";
 import { SOURCE_LABEL, type AnalyticsView, type PeriodId, type RawAnalytics } from "../types";
-import { AnalyticsEmpty, AnalyticsError, AnalyticsSkeleton, Funnel, LeadsOverTime, MetricSection, PeriodTabs } from "./analytics-ui";
+import { AnalyticsError, AnalyticsSkeleton, Funnel, LeadsOverTime, MetricSection, PeriodTabs } from "./analytics-ui";
 
 function downloadCsv(view: AnalyticsView) {
   const link = document.createElement("a");
@@ -75,7 +75,7 @@ export function AnalyticsPage() {
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <PeriodTabs value={period} onChange={setPeriod} />
-                <Button variant="default" onClick={() => downloadCsv(view)} className={cn("gap-2", TONES.pink.btn)} disabled={view.empty}>
+                <Button variant="default" onClick={() => downloadCsv(view)} className={cn("gap-2", TONES.pink.btn)}>
                   <Download className="size-4" /> Export
                 </Button>
                 <Button variant="outline" size="icon" onClick={reload} aria-label="Refresh analytics" className={TONES.success.btn}>
@@ -87,41 +87,35 @@ export function AnalyticsPage() {
 
           <Notice raw={state.raw} cut={view.leadsCut} onRetry={reload} />
 
-          {view.empty ? (
-            <AnalyticsEmpty />
-          ) : (
-            <>
-              {leads && (
-                <Reveal delay={60}>
-                  <MetricSection group={leads} hasPrevious={view.hasPrevious} />
-                </Reveal>
-              )}
-
-              <Reveal delay={120}>
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-                  <LeadsOverTime series={view.series} className="lg:col-span-2" />
-                  <Funnel steps={view.funnel} />
-                </div>
-              </Reveal>
-
-              <Reveal delay={180}>
-                <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-                  {outreach && <MetricSection group={outreach} hasPrevious={view.hasPrevious} wide={false} />}
-                  {agent && <MetricSection group={agent} hasPrevious={view.hasPrevious} wide={false} />}
-                </div>
-              </Reveal>
-
-              {linkedin && (
-                <Reveal delay={240}>
-                  <MetricSection group={linkedin} hasPrevious={view.hasPrevious} />
-                </Reveal>
-              )}
-
-              <p className="border-t border-border pt-5 text-xs text-muted-foreground">
-                Only recorded events are shown. Leads and outreach count the people added in the selected period, wherever they are in your pipeline now.
-              </p>
-            </>
+          {leads && (
+            <Reveal delay={60}>
+              <MetricSection group={leads} hasPrevious={view.hasPrevious} />
+            </Reveal>
           )}
+
+          <Reveal delay={120}>
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+              <LeadsOverTime series={view.series} className="lg:col-span-2" />
+              <Funnel steps={view.funnel} />
+            </div>
+          </Reveal>
+
+          <Reveal delay={180}>
+            <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+              {outreach && <MetricSection group={outreach} hasPrevious={view.hasPrevious} wide={false} />}
+              {agent && <MetricSection group={agent} hasPrevious={view.hasPrevious} wide={false} />}
+            </div>
+          </Reveal>
+
+          {linkedin && (
+            <Reveal delay={240}>
+              <MetricSection group={linkedin} hasPrevious={view.hasPrevious} />
+            </Reveal>
+          )}
+
+          <p className="border-t border-border pt-5 text-xs text-muted-foreground">
+            Only recorded events are shown. Leads and outreach count the people added in the selected period, wherever they are in your pipeline now.
+          </p>
         </div>
       )}
     </main>

@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { CARD_INNER, HOVER_BUTTONS, Field, Pill, SectionCard, TONES, inputCls, type Tone } from "@/features/settings/components/settings-ui";
 import { ApiError } from "@/lib/api";
+import { loadOnboarding } from "@/features/onboarding/status";
 import { can } from "@/lib/permissions";
 import { useRole } from "@/lib/use-role";
 import { analyzeProfile, fetchSavedAudit, importProfilePdf, setSuggestionDone } from "../api";
@@ -38,6 +39,11 @@ export function ProfileOptimizer() {
   const canEdit = role !== null && can.editWorkspaceSettings(role);
   const [offer, setOffer] = useState("");
   const [audience, setAudience] = useState("");
+  /** true when the business saved in Onboarding / Settings decides the niche (then these two boxes are read-only) */
+  const [fromBusiness] = useState(() => {
+    const biz = loadOnboarding();
+    return !!(biz?.industry?.trim() || biz?.services?.length);
+  });
   const [url, setUrl] = useState("");
   const [sections, setSections] = useState<ProfileSections>(EMPTY_SECTIONS);
   const [loading, setLoading] = useState(true);
@@ -58,6 +64,7 @@ export function ProfileOptimizer() {
   const hasText = Object.values(sections).some((v) => v.trim());
 
   // Pick up where the person left off: the niche, the profile text they gave us, the last list of changes and what they applied.
+
   useEffect(() => {
     let live = true;
     fetchSavedAudit()
@@ -106,7 +113,7 @@ export function ProfileOptimizer() {
   };
 
   const read = async () => {
-    if (!offer.trim() || !audience.trim()) return void toast.error("Tell us what you do and who you sell to first.");
+    if (!fromBusiness && (!offer.trim() || !audience.trim())) return void toast.error("Add your business details in Settings → Business, or tell us what you do and who you sell to first.");
     if (!hasText) return void toast.error("Paste at least one part of your LinkedIn profile, or upload your LinkedIn PDF.");
     let clean = "";
     if (url.trim()) {
@@ -195,13 +202,13 @@ export function ProfileOptimizer() {
         ]}
       />
 
-      <SectionCard icon={Target} title="Your niche" description="We write every suggestion for this audience." tone="info">
+      <SectionCard icon={Target} title="Your niche" description={fromBusiness ? "Taken from your business details (Settings → Business). Every suggestion is written for your industry, whatever is in the LinkedIn text you share." : "We write every suggestion for this audience."} tone="info">
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="What do you do?" htmlFor="offer">
-            <Textarea id="offer" rows={2} value={offer} onChange={(e) => setOffer(e.target.value)} placeholder="e.g. I build AI agents for B2B SaaS outbound" />
+            <Textarea id="offer" rows={2} value={offer} readOnly={fromBusiness} onChange={(e) => setOffer(e.target.value)} placeholder="e.g. Dental implants and teeth whitening" />
           </Field>
           <Field label="Who do you want to sell to?" htmlFor="audience">
-            <Textarea id="audience" rows={2} value={audience} onChange={(e) => setAudience(e.target.value)} placeholder="e.g. Heads of Sales at SaaS companies with 50 to 500 people" />
+            <Textarea id="audience" rows={2} value={audience} readOnly={fromBusiness} onChange={(e) => setAudience(e.target.value)} placeholder="e.g. Families and professionals in your city" />
           </Field>
         </div>
       </SectionCard>
@@ -462,13 +469,6 @@ function SuggestionCard({
             <span className="font-medium text-foreground">Why this change: </span>
             {s.why}
           </p>
-
-          {/\[[^\]]+\]/.test(s.suggested) && (
-            <p className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-soft p-3 text-xs text-foreground">
-              <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" />
-              Replace anything in [square brackets] with your own details before you paste it. We only know what you told us.
-            </p>
-          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
             <div className="flex flex-wrap items-center gap-2">

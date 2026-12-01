@@ -7,6 +7,7 @@ export const SOURCES: OpportunitySource[] = [
   { id: "remotive", label: "Remotive", group: "job_portal" },
   { id: "remoteok", label: "RemoteOK", group: "job_portal" },
   { id: "weworkremotely", label: "We Work Remotely", group: "job_portal" },
+  { id: "company_sites", label: "Company websites (web search)", group: "company_site" },
 ];
 
 export const SOURCE_GROUP_LABEL: Record<SourceGroup, string> = {
@@ -37,15 +38,21 @@ export const POSTED_OPTIONS: { value: PostedWithin; label: string }[] = [
   { value: "30d", label: "Last 30 days" },
 ];
 
-export const KEYWORD_SUGGESTIONS = ["AI agents", "Workflow automation", "CRM integration", "Chatbot", "RAG"];
-
 export const DEFAULT_FILTERS: SearchFilters = {
-  keywords: ["AI agents", "automation"],
-  sourceIds: SOURCES.filter((s) => s.group === "job_portal").map((s) => s.id),
+  /** filled from the business saved in Onboarding / Settings → Business (see opportunities-page) */
+  keywords: [],
+  sourceIds: SOURCES.map((s) => s.id),
   types: [...TYPE_ORDER],
-  minRelevance: 75,
+  matchMode: "any",
+  minRelevance: 40,
   postedWithin: "30d",
 };
+
+/** The most results one search returns (the best matches). Must match MAX_RESULTS on the server. */
+export const MAX_RESULTS = 20;
+
+/** The most keywords one search can use. Must match MAX_KEYWORDS on the server. */
+export const MAX_KEYWORDS = 8;
 
 /** How many result cards are drawn at once. "Show more" reveals the next batch. Keeps the page fast. */
 export const PAGE_SIZE = 10;

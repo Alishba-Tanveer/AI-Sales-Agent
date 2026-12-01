@@ -5,7 +5,10 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "worker": "tsx watch src/worker.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:opportunities": "tsx src/modules/opportunities/opportunities.test.ts",
+    "test:linkedin": "tsx src/modules/linkedin/linkedin.test.ts",
+    "test": "npm run test:opportunities && npm run test:linkedin"
   },
   "dependencies": {
     "@ai-sales-agent/database": "*",

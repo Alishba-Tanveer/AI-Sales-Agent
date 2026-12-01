@@ -7,7 +7,7 @@ import type { SourceFailure } from "../types";
 /** Before the first search: explains what the page does. */
 export function OpportunitiesIntro({ onLaunch }: { onLaunch: () => void }) {
   const features = [
-    { icon: Target, color: "#818CF8", title: "Targeted matching", text: "Keywords like AI agents, CRM integration or chatbot find companies with real automation demand." },
+    { icon: Target, color: "#818CF8", title: "Targeted matching", text: "Your keywords come from the business you set up in Settings, so results match your own field." },
     { icon: ShieldCheck, color: "#34D399", title: "Permitted sources only", text: "Reads open job portals, company pages and public registries, and follows their rules." },
     { icon: Zap, color: "#FBBF24", title: "One click to pipeline", text: "Save as Lead adds it to Leads as New. The agent then researches the company." },
   ];
@@ -100,7 +100,7 @@ export function NoResults({ onReset }: { onReset: () => void }) {
         <SearchX className="size-6 text-muted-foreground" />
       </div>
       <h3 className="text-base font-medium text-foreground">No opportunities match</h3>
-      <p className="mt-1 mb-5 max-w-sm text-sm text-muted-foreground">Try fewer keywords, a lower minimum match, or a longer posting window.</p>
+      <p className="mt-1 mb-5 max-w-sm text-sm text-muted-foreground">Only postings that really contain your keywords are shown. Try fewer keywords, “Any keyword”, a lower minimum match, more sources or types, or a longer posting window.</p>
       <Button variant="secondary" onClick={onReset} className="h-9 px-4">
         Reset filters
       </Button>

@@ -69,6 +69,156 @@ export function stripHtml(input: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+// ───────────────────────── keyword matching ─────────────────────────
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Lower-case and drop accents, so "Café" and "cafe" are the same word. */
+const fold = (s: string) =>
+  String(s ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+/** Words whose "singular" is a different word ("news" is not the plural of "new"), so they are never folded. */
+const NO_FOLD = new Set(["news", "series", "species", "lens", "gas", "bus", "plus", "sales"]);
+
+/**
+ * Every spelling of one word that should count as the same keyword: the word itself plus its singular and plural.
+ * "Products" ⇄ "product", "agencies" ⇄ "agency", "braces" ⇄ "brace". Nothing else: "product" does NOT match
+ * "production" or "productive", and "ai" does NOT match "aim" or "air".
+ */
+export function wordForms(word: string): string[] {
+  const forms = new Set<string>([word]);
+  if (!/^[a-z]+$/.test(word) || word.length < 3 || NO_FOLD.has(word)) return [...forms];
+
+  let stem = word;
+  if (word.length > 4 && word.endsWith("ies")) stem = `${word.slice(0, -3)}y`;
+  else if (/(sses|xes|zes|ches|shes)$/.test(word)) stem = word.slice(0, -2);
+  else if (word.length > 3 && word.endsWith("s") && !/(ss|us|is|os|as|ics)$/.test(word)) stem = word.slice(0, -1);
+  forms.add(stem);
+
+  if (/[^aeiou]y$/.test(stem)) forms.add(`${stem.slice(0, -1)}ies`);
+  else if (/(s|x|z|ch|sh)$/.test(stem)) forms.add(`${stem}es`);
+  forms.add(`${stem}s`);
+  return [...forms];
+}
+
+const CONNECTORS = new Set(["and", "or", "the", "of", "for", "in"]);
+
+/** The words of a keyword or phrase. "Front-End Developer" → ["front", "end", "developer"]; "C++" stays "c++". */
+export function tokenize(term: string): string[] {
+  return fold(term)
+    .split(/[^a-z0-9+#.]+/)
+    .map((t) => t.replace(/^\.+|\.+$/g, ""))
+    .filter((t) => t.length > 0 && /[a-z0-9]/.test(t))
+    .filter((t) => !CONNECTORS.has(t));
+}
+
+const tokenPattern = (token: string) =>
+  `(?:${wordForms(token)
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+    .join("|")})`;
+
+/** between the words of a phrase: spaces, hyphens, slashes, "&", and an optional "and / of / for" */
+const SEP = "(?:[\\s\\-–—_/&]+(?:(?:and|of|for|the|in)[\\s\\-–—_/&]+)?)";
+const LEFT = "(?<![a-z0-9])";
+const RIGHT = "(?![a-z0-9#+])";
+
+const reCache = new Map<string, string>();
+function phraseSource(tokens: string[]): string {
+  const key = tokens.join("\u0000");
+  let src = reCache.get(key);
+  if (!src) {
+    src = `${LEFT}${tokens.map(tokenPattern).join(SEP)}${RIGHT}`;
+    reCache.set(key, src);
+  }
+  return src;
+}
+
+const hasPhrase = (text: string, tokens: string[]) => new RegExp(phraseSource(tokens), "i").test(text);
+const countPhrase = (text: string, tokens: string[]) => text.match(new RegExp(phraseSource(tokens), "gi"))?.length ?? 0;
+
+/**
+ * How well ONE keyword fits a posting, from 0 (it is not there) to 1.
+ *   whole phrase in the title            0.90 – 1.00  (more mentions in the text = stronger)
+ *   every word in the title, any order   0.80 – 0.90  (multi-word keywords only)
+ *   whole phrase in the description      0.50 – 0.80  (1 mention = 0.5 … 4+ mentions = 0.8)
+ *   anything else                        0            (a keyword only counts when it is really written there)
+ * Words must match whole (apart from singular/plural), so a keyword is never found inside another word.
+ */
+export function termMatch(term: string, title: string, body: string): number {
+  const tokens = tokenize(term);
+  if (tokens.length === 0) return 0;
+  const t = fold(title);
+  const b = fold(body);
+
+  const bodyCount = countPhrase(b, tokens);
+  if (hasPhrase(t, tokens)) return round2(0.9 + 0.1 * Math.min(1, bodyCount / 3));
+  if (tokens.length > 1 && tokens.every((tok) => hasPhrase(t, [tok]))) return round2(0.8 + 0.1 * Math.min(1, bodyCount / 3));
+  if (bodyCount > 0) return round2(0.5 + 0.1 * (Math.min(bodyCount, 4) - 1));
+  return 0;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+export type MatchMode = "any" | "all";
+
+const cleanKeywords = (keywords: string[]) => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of keywords) {
+    const k = String(raw ?? "").replace(/\s+/g, " ").trim();
+    if (!k || tokenize(k).length === 0) continue;
+    const key = k.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(k);
+  }
+  return out;
+};
+
+export type KeywordFit = {
+  /** 0–1: how strongly the posting matches the keywords as a whole */
+  fit: number;
+  /** how many of the keywords appear in the posting */
+  matched: number;
+  total: number;
+  /** the keywords that appear */
+  matchedKeywords: string[];
+};
+
+/**
+ * Keywords are alternatives ("any") or all required ("all"). The fit rewards the best match and the share of the
+ * keywords that are present, so a posting that fits several keywords always ranks above one that fits only one.
+ */
+export function keywordFit(keywords: string[], title: string, body: string): KeywordFit {
+  const list = cleanKeywords(keywords);
+  const strengths = list.map((k) => termMatch(k, title, body));
+  const matchedKeywords = list.filter((_, i) => strengths[i] > 0);
+  if (matchedKeywords.length === 0) return { fit: 0, matched: 0, total: list.length, matchedKeywords };
+  const best = Math.max(...strengths);
+  const mean = strengths.reduce((a, b) => a + b, 0) / list.length;
+  const fit = list.length === 1 ? best : 0.3 * best + 0.7 * mean;
+  return { fit: round2(fit), matched: matchedKeywords.length, total: list.length, matchedKeywords };
+}
+
+/**
+ * Does the posting really contain what the person searched for?
+ * "any": at least one keyword is written in it. "all": every keyword is. No keywords at all matches nothing.
+ */
+export function matchesKeywords(keywords: string[], title: string, body: string, mode: MatchMode = "any"): boolean {
+  const { matched, total } = keywordFit(keywords, title, body);
+  if (total === 0) return false;
+  return mode === "all" ? matched === total : matched > 0;
+}
+
+/** @deprecated use matchesKeywords; kept so older imports keep working */
+export const matchesAnyKeyword = (keywords: string[], title: string, body: string) => matchesKeywords(keywords, title, body, "any");
+
+// ───────────────────────── excerpt ─────────────────────────
+
 /**
  * Short "intent signals" excerpt. When a keyword appears deep in the description the excerpt starts just before it,
  * so what the person sees is the part that actually matched.
@@ -78,15 +228,17 @@ export function buildExcerpt(fullText: string, keywords: string[], maxLen = 260)
   if (text.length <= maxLen) return text;
 
   let start = 0;
-  const lower = text.toLowerCase();
-  for (const kw of keywords) {
-    const needle = kw.toLowerCase().trim();
-    if (!needle) continue;
-    const idx = lower.indexOf(needle);
-    if (idx > maxLen - 80) {
-      start = Math.max(0, idx - 80);
-      break;
+  const lower = fold(text);
+  // fold() can change the length of exotic characters; only trust positions when the two strings line up
+  if (lower.length === text.length) {
+    let first = -1;
+    for (const kw of cleanKeywords(keywords)) {
+      const tokens = tokenize(kw);
+      if (tokens.length === 0) continue;
+      const m = new RegExp(phraseSource(tokens), "i").exec(lower);
+      if (m && (first === -1 || m.index < first)) first = m.index;
     }
+    if (first > maxLen - 80) start = Math.max(0, first - 80);
   }
   if (start > 0) {
     const space = text.indexOf(" ", start);
@@ -103,143 +255,43 @@ export function buildExcerpt(fullText: string, keywords: string[], maxLen = 260)
 
 // ───────────────────────── scoring ─────────────────────────
 
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** Light stemming so "agents" matches "agent" and "automations" matches "automation". */
-function stem(word: string): string {
-  if (word.length > 4 && word.endsWith("ies")) return `${word.slice(0, -3)}y`;
-  if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) return word.slice(0, -1);
-  return word;
-}
-
-const tokenize = (term: string) =>
-  term
-    .toLowerCase()
-    .split(/[^a-z0-9+#.]+/)
-    .map((t) => t.replace(/^[.]+|[.]+$/g, ""))
-    .filter((t) => t.length >= 2);
-
-/** Whole-word (prefix) match, so "ai" does not match inside "maintain" or "email". */
-function wordRegex(word: string, mode: "prefix" | "exact" = "prefix") {
-  const w = escapeRegExp(stem(word));
-  return new RegExp(`(?:^|[^a-z0-9])${w}${mode === "prefix" ? "[a-z0-9]{0,3}" : ""}(?![a-z0-9])`, "i");
-}
-
-function countMatches(text: string, phraseTokens: string[]): number {
-  if (phraseTokens.length === 0) return 0;
-  const pattern = phraseTokens.map((t) => `${escapeRegExp(stem(t))}[a-z0-9]{0,3}`).join("[^a-z0-9]+");
-  const re = new RegExp(`(?:^|[^a-z0-9])${pattern}(?![a-z0-9])`, "gi");
-  return text.match(re)?.length ?? 0;
-}
-
-/**
- * How well one term (a keyword or a service) fits a posting, from 0 to 1.
- *   whole phrase in the title       1.00
- *   every word in the title         0.90
- *   phrase in the description       0.55 – 0.75 (more mentions = stronger)
- *   words spread over title / body  up to 0.50
- *   some of the words               proportional, up to 0.35
- */
-export function termMatch(term: string, title: string, body: string): number {
-  const tokens = tokenize(term);
-  if (tokens.length === 0) return 0;
-
-  if (countMatches(title, tokens) > 0) return 1;
-
-  const titleHits = tokens.filter((t) => wordRegex(t).test(title)).length;
-  if (titleHits === tokens.length) return 0.9;
-
-  const phraseInBody = countMatches(body, tokens);
-  if (phraseInBody > 0) return Math.min(0.75, 0.55 + 0.1 * (phraseInBody - 1));
-
-  const bodyHits = tokens.filter((t) => wordRegex(t).test(body)).length;
-  const weighted = titleHits + 0.6 * Math.max(0, bodyHits - titleHits);
-  const covered = Math.min(1, weighted / tokens.length);
-  return covered >= 1 ? 0.5 : covered * 0.35;
-}
-
-/**
- * Keywords are alternatives: a posting that matches one selected keyword must not be penalized because it does not
- * match another. Matches on multiple selected terms may strengthen the score.
- */
-function aggregateKeywords(values: number[]): number {
-  const matches = values.filter((value) => value >= 0.3);
-  if (matches.length === 0) return 0;
-  const avg = matches.reduce((a, b) => a + b, 0) / matches.length;
-  return 0.25 * avg + 0.75 * Math.max(...matches);
-}
-
-function aggregateServices(values: number[]): number {
-  if (values.length === 0) return 0;
-  const top = [...values].sort((a, b) => b - a).slice(0, 3);
-  const mean = top.reduce((a, b) => a + b, 0) / top.length;
-  return 0.65 * top[0] + 0.35 * mean;
-}
-
 export type ScoreInput = {
   title: string;
   /** full cleaned description (not the short excerpt), so scoring sees the whole posting */
   body: string;
   keywords: string[];
-  services: string[];
-  postedAt: Date;
+  /** null when the source gave no date */
+  postedAt: Date | null;
   hasBudget: boolean;
   now: number;
-  /** extra points for sources that are already pre-filtered by intent (e.g. a search for "request for proposal") */
-  sourceBonus?: number;
 };
 
-export type ScoreBreakdown = { score: number; keywords: number; services: number; recency: number };
+export type ScoreBreakdown = { score: number; fit: number; matched: number; total: number; recency: number; matchedKeywords: string[] };
 
-const WEIGHT = { keywords: 60, recency: 10, detail: 5 } as const;
-/** fitting the workspace's own services adds up to this many points on top of the base score */
-const SERVICE_BONUS_MAX = 12;
+const WEIGHT = { keywords: 0.8, recency: 0.12, detail: 0.08 } as const;
 const MAX_AGE_MS = 30 * 24 * 3_600_000;
 
 /**
- * 0–100 match score that genuinely differs per posting. It is built from
- *   – keyword fit (title counts most, then the description),
- *   – how fresh the posting is,
- *   – how much detail it gives (budget, a real description),
- *   – a bonus when it fits the services configured for the workspace.
- * Without keywords only freshness and detail are left, and the score is rescaled to 0–100.
+ * 0–100 match score for a posting that already contains at least one keyword.
+ *   80 points  how well the keywords fit (title beats description, more keywords beat fewer),
+ *   12 points  how fresh it is,
+ *    8 points  how much detail it gives (a salary, a real description).
+ * A posting with no keyword in it scores 0. A real match never scores below 1 and nothing scores above 99.
  */
 export function scoreOpportunity(input: ScoreInput): ScoreBreakdown {
-  const title = input.title.toLowerCase();
-  const body = input.body.toLowerCase();
-  const keywords = input.keywords.map((k) => k.trim()).filter(Boolean);
-  const services = input.services.map((s) => s.trim()).filter(Boolean);
+  const k = keywordFit(input.keywords, input.title, input.body);
+  if (k.matched === 0) return { score: 0, fit: 0, matched: 0, total: k.total, recency: 0, matchedKeywords: [] };
 
-  const kw = aggregateKeywords(keywords.map((k) => termMatch(k, title, body)));
-  const svc = aggregateServices(services.map((s) => termMatch(s, title, body)));
-
-  const age = Math.max(0, input.now - input.postedAt.getTime());
-  const recency = Math.max(0, 1 - age / MAX_AGE_MS);
-
+  const recency = input.postedAt ? Math.max(0, 1 - Math.max(0, input.now - input.postedAt.getTime()) / MAX_AGE_MS) : 0.5;
   const detail = Math.min(1, (input.hasBudget ? 0.5 : 0) + Math.min(0.5, input.body.length / 1600));
 
-  let earned = WEIGHT.recency * recency + WEIGHT.detail * detail;
-  let possible: number = WEIGHT.recency + WEIGHT.detail;
-  if (keywords.length > 0) {
-    earned += WEIGHT.keywords * kw;
-    possible += WEIGHT.keywords;
-  }
-
-  const raw = (earned / possible) * 100 + (services.length > 0 ? SERVICE_BONUS_MAX * svc : 0) + (input.sourceBonus ?? 0);
+  const raw = 100 * (WEIGHT.keywords * k.fit + WEIGHT.recency * recency + WEIGHT.detail * detail);
   return {
     score: Math.round(Math.min(99, Math.max(1, raw))),
-    keywords: kw,
-    services: svc,
+    fit: k.fit,
+    matched: k.matched,
+    total: k.total,
     recency,
+    matchedKeywords: k.matchedKeywords,
   };
-}
-
-/** Does the posting really mention what the person searched for? (No keywords typed = everything passes.) */
-export function matchesAnyKeyword(keywords: string[], title: string, body: string): boolean {
-  const list = keywords.map((k) => k.trim()).filter(Boolean);
-  if (list.length === 0) return true;
-  const t = title.toLowerCase();
-  const b = body.toLowerCase();
-  // 0.3+ means every word of at least one keyword shows up in the title or description
-  return list.some((k) => termMatch(k, t, b) >= 0.3);
 }

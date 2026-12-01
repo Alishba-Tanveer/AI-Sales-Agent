@@ -1,155 +1,150 @@
-# Development Update — November 5, 2026
+## Latest Updates & Improvements
 
-## Project Overview
+### 1. Find Opportunities – Search Improvements
 
-AI Sales Agent is a multi-user sales assistance platform designed to help teams discover opportunities, manage leads, prepare personalized outreach, and create LinkedIn content.
+Improved the Find Opportunities module to provide more relevant job results and accurate keyword matching.
 
-The application combines AI-powered research and content generation with human approval workflows. LinkedIn activities such as profile updates, publishing, connection requests, and messaging remain user-controlled because of LinkedIn API access and platform restrictions.
+- **Whole-word keyword matching:** Jobs must contain the actual keyword. Singular and plural forms are treated as equivalent, while unrelated words are excluded. For example, `Product` matches `Products`, but not `Production` or `Productive`.
+- **Accurate matching:** Short keywords such as `AI` no longer match unrelated words like `Aim` or `Air`.
+- **Improved ranking:** Jobs matching more of the user's keywords receive higher priority. Relevant jobs appear before jobs with weaker keyword matches.
+- **Search limit:** Each search returns a maximum of 20 results, ranked by relevance.
+- **Advanced filters:** Added and verified job type, posted-within, minimum keyword match, Any/All keyword matching, and source filters.
+- **Accurate job dates:** Jobs without a publication date no longer receive an automatically generated date.
+- **Improved job type detection:** Employment type is determined from the job portal's employment type and job title rather than the entire description.
+- **Dismissed jobs:** Dismissed opportunities remain excluded from subsequent searches.
+- **Business-specific search:** Search keywords and suggestions are generated from the user's business profile, including industry, services, target industries, and target job titles.
+- **Company website search:** Added a web search source for company websites to improve opportunity discovery in industries that are not well covered by technology-focused job boards.
 
-## Work Completed
+### 2. Business Profile Integration
 
-### 1. Topic Video Generation Improvements
+Introduced a centralized `business-profile.ts` helper to ensure the application consistently uses the business information configured during onboarding or in Settings.
 
-- Improved the video layout by reducing the size of video titles, spoken captions, and flowchart labels to fit the video canvas more cleanly.
-- Removed unnecessary scene-heading and "Visual Breakdown" labels from video overlays.
-- Repositioned spoken captions as a smaller, centered single line between the video title and diagram.
-- Reduced flowchart box dimensions to improve label visibility and overall layout.
-- Kept failed video-generation tasks visible in the **Needs Approval** section.
-- Added failure messages and a **Retry Video** action for failed video tasks.
-- Added in-app notifications when video generation fails.
-- Added Activity entries to record video-generation failures.
+The business profile is now used across:
 
-### 2. Analytics Chart Improvements
+- Find Opportunities
+- LinkedIn Profile Optimizer
+- LinkedIn Content Engine
+- News discovery and screening
+- Video script generation and regeneration
+- Opportunity relevance scoring
 
-- Added individual date labels for daily chart periods.
-- Added centered month and year labels beneath the corresponding dates.
-- Introduced light visual dividers between months.
-- Made lead counts visible above chart bars by default.
-- Retained hover details for additional chart information.
-- Vertically centered chart content within the chart card.
+#### Profile Optimizer
 
-### 3. Settings Improvements
+- Uses the business profile as the primary source of the user's industry and niche.
+- Uses uploaded profile information only for genuine personal details, tone, and existing credentials.
+- Prevents unrelated profile content from influencing business-specific suggestions.
+- Removes irrelevant Skills, About, and Experience content when it does not match the configured business.
+- Displays read-only niche information sourced from Settings → Business.
 
-- Combined the Notifications and Usage sections into a single Settings tab.
-- Removed the AI spending meter.
-- Removed monthly AI spending limit controls.
-- Removed the Free tier badge and monthly reset countdown.
-- Retained email-sending and AI-request usage information.
-- Preserved the existing Owner-only access restriction for usage information.
+#### Content and News
 
-## Current Feature Status
+- News searches are based on the configured industry and services.
+- News screening filters out stories unrelated to the user's business.
+- Script generation and regeneration use the same business context.
+- Irrelevant news receives a low relevance score and is excluded from content suggestions.
 
-### 1. LinkedIn Agent
+#### Find Opportunities
 
-The LinkedIn Agent supports a user-controlled workflow for profile optimization, content creation, and connection management.
+- Keywords are automatically populated from the business profile.
+- Keyword suggestion chips reflect the user's industry and services.
+- Business profile changes refresh the default keywords on the next visit.
+- Manually edited keywords are preserved.
+- Previously saved technology-specific browser filters are discarded.
+- Opportunity scoring considers the configured industry and target industries.
+- Updated placeholder text is industry-neutral.
 
-**Profile Optimizer**
-- Reviews profile information against the user's niche and services.
-- Generates recommendations for profile improvements.
-- Allows users to review and manually apply suggested changes.
-- Does not directly modify LinkedIn profiles.
+### 3. LinkedIn Profile Optimizer Improvements
 
-**Content Engine**
-- Researches recent niche-related news.
-- Generates content ideas and video scripts.
-- Supports content review and approval.
-- Generates narrated topic videos using stock footage and on-screen graphics.
-- Supports AI avatar video generation where the integration is available.
-- Allows users to review and manually publish approved content.
+Improved LinkedIn suggestions to ensure they remain professional, relevant, and consistent with the user's business.
 
-**Connections and Engagement**
-- Supports LinkedIn connection CSV export and import workflows.
-- Organizes imported connections and potential buyers.
-- Supports public web searches to find and verify some LinkedIn profile links.
-- Helps prepare personalized outreach messages.
-- Users copy generated messages and send them manually through LinkedIn.
-- Conversation and relationship statuses can be managed in the application.
+- **Headline:** Prevents the user's name or automatically generated company names based on their name from appearing in suggestions.
+- **Bracket removal:** Suggestions no longer contain placeholder text enclosed in square brackets.
+- **Experience filtering:** Only experience relevant to the configured business keywords is displayed.
+- **Previous Experience section:** Removed the unnecessary generic Previous Experience section.
+- **Experience cleanup:** Matching roles are organized and rewritten into clearer professional descriptions.
+- **AI-enhanced wording:** Uses the configured AI provider to improve experience descriptions when an AI key is available.
+- **Fallback experience:** If no relevant experience is found, the optimizer generates one entry describing the user's current work.
 
-**Platform Limitation:** LinkedIn restricts third-party applications from accessing and automating certain personal account activities. Therefore, profile changes, publishing, connection requests, engagement tracking, and personal messaging remain user-controlled rather than being performed automatically.
+### 4. Analytics Dashboard Improvements
 
-### 2. General Sales Agent
+Improved the Analytics dashboard's empty-state behavior.
 
-**Opportunity Finder**
-- Searches five job and project portals:
-  - Jobicy
-  - Arbeitnow
-  - Remotive
-  - RemoteOK
-  - We Work Remotely
-- Supports public web searches for company opportunities.
-- Supports SAM.gov searches when configured.
-- Provides keyword, source, opportunity type, posting-date, and match-score filters.
-- Scores opportunities based on relevance to the team's services.
-- Allows suitable opportunities to be saved as CRM leads.
+- Removed the separate "Not enough data yet" message.
+- Preserved the original dashboard layout even when no analytics data is available.
+- Displays zero values for metrics when there is no activity.
+- Keeps charts, funnel bars, and dashboard sections visible.
+- Supports exporting analytics data even when the dataset is empty.
 
-**AI Email Outreach**
-- Generates personalized first-contact email drafts.
-- Generates suggested replies to incoming messages.
-- Requires human review and approval before sending.
-- Supports sending through a connected Gmail mailbox.
-- Retains manual email workflows where mailbox automation is not configured.
+### 5. Team Invitation Email Improvements
 
-**Mailbox Automation**
-- Connects Gmail through IMAP and SMTP.
-- Synchronizes relevant incoming replies.
-- Classifies reply intent using AI.
-- Supports lead-stage updates based on incoming replies.
-- Provides in-app notifications for relevant mailbox events.
-- Maintains protection against duplicate sends and Do Not Contact restrictions.
-- AI-generated reply drafts require human approval and are not automatically sent.
+Improved team invitation email delivery, particularly for production environments.
 
+#### Configuration
 
-### 3. Shared Workspace and CRM
+Required environment variables include:
 
-- Shared lead management across the workspace.
-- Lead pipeline and status tracking.
-- Notes and communication history.
-- Activity tracking and notifications.
-- Organization, team, and role-based access foundations.
-- Owner, Admin, and Member permission structure.
+```env
+WEB_URL=https://your-frontend-domain.com
 
-## Technology Stack
-
-| Technology | Purpose |
-|---|---|
-| Next.js and React | Frontend application |
-| Tailwind CSS and Base UI | Styling and UI components |
-| Node.js, Express and TypeScript | Backend API |
-| PostgreSQL and Prisma | Database and ORM |
-| Redis and BullMQ | Background jobs and scheduling |
-| Groq and Gemini | AI text and content generation |
-| Tavily | Web search and niche-news research |
-| D-ID | AI avatar video generation |
-| FFmpeg | Video processing and composition |
-| Edge TTS | Text-to-speech narration |
-| Pixabay API | Stock video footage |
-| IMAP and SMTP | Email synchronization and sending |
-| JWT and bcrypt | Authentication and password security |
-| Helmet and CORS | API security |
-
-## Video Environment Configuration
-
-Topic video generation uses FFmpeg, Edge TTS, Pixabay stock footage, and a publicly accessible API base URL for generated files.
-
-Configure the following variables in the API `.env` file:
-
-```dotenv
-PIXABAY_API_KEY=your_pixabay_api_key
-FFMPEG_PATH=path/to/ffmpeg.exe
-EDGE_TTS_PATH=path/to/edge-tts.exe
-VIDEO_TTS_VOICE=en-US-JennyNeural
-API_PUBLIC_URL=http://localhost:4000
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=465
+SMTP_SECURE=true
+SMTP_USER=your-email@gmail.com
+SMTP_PASS=your-gmail-app-password
 ```
 
-cmd:  py -m pip install edge-tts
+Alternatively, configure Resend:
 
-Use machine-specific executable paths and keep API keys, credentials, and other secrets out of version control.
+```env
+RESEND_API_KEY=your-resend-api-key
+MAIL_FROM=Your Company <verified-email@your-domain.com>
+```
 
-## Important Implementation Notes
+The Team page now displays the exact email delivery error when an invitation fails.
 
-- LinkedIn profile updates, publishing, connection requests, and personal messaging remain manual by design.
-- LinkedIn CSV import/export and AI-assisted message generation support the user-controlled workflow.
-- Video generation depends on the availability of FFmpeg, Edge TTS, Pixabay credentials, and the configured API URL.
-- AI and external integrations depend on valid credentials, available service access, and provider limits.
-- Mailbox automation requires a supported Gmail account configuration and valid IMAP/SMTP credentials.
-- Human approval remains required for outgoing email and LinkedIn content actions.
+### 6. Search Debouncing
+
+Introduced a reusable `use-debounced-value.ts` hook to reduce unnecessary search requests and improve performance.
+
+| Search Component     | Debounce Delay |
+| -------------------- | -------------: |
+| Leads                |         400 ms |
+| Inbox                |         400 ms |
+| LinkedIn Connections |         300 ms |
+| Top Bar Search       |         250 ms |
+
+- Search requests are triggered after the user stops typing.
+- Reduces unnecessary API calls during rapid typing.
+- Top bar search uses the latest typed query when Enter is pressed immediately.
+- Find Opportunities keyword input continues to support Enter, comma, and blur for adding keywords.
+
+### 7. Frontend Request Protection
+
+Implemented request protection in `lib/api.ts` to prevent repeated requests caused by rapid clicks or duplicate submissions.
+
+#### Duplicate Request Blocking
+
+- Identical write requests are deduplicated while the original request is still running.
+- Multiple clicks share the same pending request instead of sending duplicate API calls.
+- Helps prevent repeated login, signup, and other write operations.
+
+- Displays a clear message when the limit is reached.
+- Background refreshes, notifications, and logout are excluded from the frontend attempt limits.
+
+### 8. Backend Rate Limiting
+
+Added a new `rate-limit.ts` middleware to enforce request limits at the API level.
+
+| Endpoint Category                                  | Limit                                  | Cooldown   |
+| -------------------------------------------------- | -------------------------------------- | ---------- |
+| Login, registration, account restoration           | 5 requests per minute per email and IP | 30 seconds |
+| Forgot password, code verification, password reset | 5 requests per minute                  | 60 seconds |
+| Team invitation and resend                         | 10 requests per minute per user        | 1 minute   |
+
+- Returns HTTP `429 Too Many Requests` when the limit is exceeded.
+- Includes the `Retry-After` response header.
+- Protects the API even when requests are sent directly without using the frontend.
+- Configured Express `trust proxy` to correctly identify visitor IP addresses behind hosting proxies.
+- Uses in-memory counters for a single-server deployment.
+
+**Scalability note:** For multiple API instances, the rate limiter should use a shared store such as Redis to maintain consistent limits across servers.

@@ -1,42 +1,88 @@
+import fs from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
 import nodemailer from "nodemailer";
 import { env } from "../config/env";
 
 function getSmtpCredentials() {
-  dotenv.config({
-    path: path.resolve(__dirname, "../../../../.env"),
-    override: true,
-  });
+  // Local development reads a .env file. On a deployed server the platform's own environment variables are used
+  // and must never be replaced by a leftover file, so nothing is overridden here.
+  const envFile = path.resolve(__dirname, "../../../../.env");
+  if (fs.existsSync(envFile)) dotenv.config({ path: envFile });
 
   const smtpUser = (process.env.SMTP_USER || env.SMTP_USER)?.trim();
   const smtpPass = (process.env.SMTP_PASS || env.SMTP_PASS)?.replace(/\s+/g, "");
   return { smtpUser, smtpPass };
 }
 
+type MailMessage = { to: string; subject: string; text: string; html: string };
+
+/**
+ * Sends one email. Order of preference:
+ *  1. RESEND_API_KEY set  -> Resend over HTTPS (works on hosts that block SMTP ports, e.g. Render, Railway, Fly free tiers).
+ *  2. SMTP_USER + SMTP_PASS -> SMTP. SMTP_HOST / SMTP_PORT / SMTP_SECURE are optional (default: Gmail on 465).
+ * Every attempt has a time limit, so a blocked port fails with a clear message instead of hanging the request.
+ * Returns false when no mail provider is configured; throws when sending fails.
+ */
+async function deliver(msg: MailMessage): Promise<boolean> {
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const { smtpUser, smtpPass } = getSmtpCredentials();
+
+  if (resendKey) {
+    const from = process.env.MAIL_FROM?.trim() || (smtpUser ? `AI Sales Agent <${smtpUser}>` : "AI Sales Agent <onboarding@resend.dev>");
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to: [msg.to], subject: msg.subject, text: msg.text, html: msg.html }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => "")).slice(0, 300);
+      throw new Error(`Resend rejected the email (HTTP ${res.status}) ${detail}`.trim());
+    }
+    return true;
+  }
+
+  if (!smtpUser || !smtpPass) return false;
+
+  const host = process.env.SMTP_HOST?.trim() || "smtp.gmail.com";
+  const port = Number(process.env.SMTP_PORT) || 465;
+  const secure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === "true" : port === 465;
+  const transporter = nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    auth: { user: smtpUser, pass: smtpPass },
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 20_000,
+  });
+  try {
+    await transporter.sendMail({
+      from: process.env.MAIL_FROM?.trim() || `"AI Sales Agent" <${smtpUser}>`,
+      to: msg.to,
+      subject: msg.subject,
+      text: msg.text,
+      html: msg.html,
+    });
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === "ETIMEDOUT" || code === "ECONNECTION" || code === "ESOCKET" || code === "ECONNREFUSED") {
+      throw new Error(`Could not reach the mail server ${host}:${port}. Many hosting providers block SMTP; set RESEND_API_KEY (HTTPS email) instead.`);
+    }
+    if (code === "EAUTH") {
+      throw new Error("The mail server rejected SMTP_USER / SMTP_PASS. For Gmail use an App Password.");
+    }
+    throw err;
+  }
+  return true;
+}
+
 const escapeHtml = (v: string) =>
   v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 export async function sendOtpEmail(toEmail: string, otp: string): Promise<boolean> {
-  const { smtpUser, smtpPass } = getSmtpCredentials();
-
-  if (!smtpUser || !smtpPass) {
-    console.warn(
-      `\n[MAILER WARNING] SMTP_USER or SMTP_PASS is missing in .env. Skipping real email delivery. OTP for ${toEmail}: ${otp}\n`
-    );
-    return false;
-  }
-
-  const transporter = nodemailer.createTransport({
-    service: "gmail",
-    auth: {
-      user: smtpUser,
-      pass: smtpPass,
-    },
-  });
-
-  await transporter.sendMail({
-    from: `"AI Sales Agent" <${smtpUser}>`,
+  const sent = await deliver({
     to: toEmail,
     subject: `${otp} is your AI Sales Agent password reset code`,
     text: `Your password reset OTP code is: ${otp}\n\nThis code will expire in 10 minutes. If you did not request a password reset, please ignore this email.`,
@@ -52,6 +98,10 @@ export async function sendOtpEmail(toEmail: string, otp: string): Promise<boolea
     `,
   });
 
+  if (!sent) {
+    console.warn(`\n[MAILER WARNING] No mail provider configured (RESEND_API_KEY or SMTP_USER/SMTP_PASS). Skipping real email delivery. OTP for ${toEmail}: ${otp}\n`);
+    return false;
+  }
   console.log(`\n[MAILER] Successfully sent 6-digit OTP email to ${toEmail}\n`);
   return true;
 }
@@ -65,24 +115,10 @@ export interface TeamInviteEmailParams {
 }
 
 export async function sendTeamInviteEmail(params: TeamInviteEmailParams): Promise<boolean> {
-  const { smtpUser, smtpPass } = getSmtpCredentials();
-
-  if (!smtpUser || !smtpPass) {
-    console.warn(
-      `\n[MAILER WARNING] SMTP_USER or SMTP_PASS missing. Cannot send team invite email to ${params.toEmail}. Token: ${params.token}\n`
-    );
-    return false;
-  }
-
-  const transporter = nodemailer.createTransport({
-    service: "gmail",
-    auth: {
-      user: smtpUser,
-      pass: smtpPass,
-    },
-  });
-
   const webUrl = (process.env.WEB_URL || env.WEB_URL || "http://localhost:3000").replace(/\/$/, "");
+  if (/localhost|127\.0\.0\.1/.test(webUrl) && process.env.NODE_ENV === "production") {
+    console.warn(`[MAILER WARNING] WEB_URL is "${webUrl}" on a production server, so invitation links will point to localhost. Set WEB_URL to your deployed site address.`);
+  }
   // The /accept-invite page reads the token, asks a new person for a name + password (or an existing account for its password)
   // and signs them straight into the workspace.
   const inviteLink = `${webUrl}/accept-invite?token=${encodeURIComponent(params.token)}`;
@@ -90,8 +126,7 @@ export async function sendTeamInviteEmail(params: TeamInviteEmailParams): Promis
   const organizationName = escapeHtml(params.organizationName);
   const role = escapeHtml(params.role);
 
-  await transporter.sendMail({
-    from: `"AI Sales Agent" <${smtpUser}>`,
+  const sent = await deliver({
     to: params.toEmail,
     subject: `${params.inviterName} invited you to join ${params.organizationName} on AI Sales Agent`,
     text: `${params.inviterName} has invited you to join ${params.organizationName} as a ${params.role} on AI Sales Agent.\n\nAccept your invitation here:\n${inviteLink}\n\nThis invitation expires in 7 days.`,
@@ -122,6 +157,10 @@ export async function sendTeamInviteEmail(params: TeamInviteEmailParams): Promis
     `,
   });
 
+  if (!sent) {
+    console.warn(`\n[MAILER WARNING] No mail provider configured. Cannot send team invite email to ${params.toEmail}. Token: ${params.token}\n`);
+    return false;
+  }
   console.log(`\n[MAILER] Successfully sent Team Invitation email to ${params.toEmail}\n`);
   return true;
 }
@@ -139,22 +178,19 @@ export interface NoticeEmailParams {
  */
 export async function sendNoticeEmail(params: NoticeEmailParams): Promise<boolean> {
   try {
-    const { smtpUser, smtpPass } = getSmtpCredentials();
-    if (!smtpUser || !smtpPass) {
-      console.warn(`\n[MAILER WARNING] SMTP not configured. Notice not emailed to ${params.toEmail}: ${params.subject}\n`);
-      return false;
-    }
-    const transporter = nodemailer.createTransport({ service: "gmail", auth: { user: smtpUser, pass: smtpPass } });
     const paragraphs = params.lines
       .map((l) => `<p style="font-size: 15px; line-height: 1.55; color: #e2e8f0; margin: 0 0 12px;">${escapeHtml(l)}</p>`)
       .join("");
-    await transporter.sendMail({
-      from: `"AI Sales Agent" <${smtpUser}>`,
+    const sent = await deliver({
       to: params.toEmail,
       subject: params.subject,
       text: params.lines.join("\n\n"),
       html: `<div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 28px; border: 1px solid #2a3350; border-radius: 14px; background-color: #0b0f19;"><h2 style="margin: 0 0 18px; color: #818cf8; font-size: 20px;">AI Sales Agent</h2>${paragraphs}</div>`,
     });
+    if (!sent) {
+      console.warn(`\n[MAILER WARNING] Mail not configured. Notice not emailed to ${params.toEmail}: ${params.subject}\n`);
+      return false;
+    }
     return true;
   } catch (err) {
     console.error("[MAILER ERROR] Could not send account notice:", err);

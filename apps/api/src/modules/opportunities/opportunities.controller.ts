@@ -100,6 +100,18 @@ export class OpportunitiesController {
     }
   };
 
+  keywords = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!req.user?.organizationId) {
+        throw new AppError("Authentication required", 401);
+      }
+      const result = await this.opportunitiesService.getBusinessKeywords(req.user.organizationId);
+      res.status(200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  };
+
   list = async (req: Request, res: Response, next: NextFunction) => {
     try {
       if (!req.user?.organizationId) {

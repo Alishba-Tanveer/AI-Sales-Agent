@@ -11,6 +11,7 @@ const opportunitiesController = new OpportunitiesController(opportunitiesService
 const router = Router();
 router.use(requireAuth);
 
+router.get("/keywords", opportunitiesController.keywords);
 router.post("/search", opportunitiesController.search);
 router.post("/:id/saved", opportunitiesController.saveAsLead);
 router.post("/:id/dismiss", opportunitiesController.dismiss);
