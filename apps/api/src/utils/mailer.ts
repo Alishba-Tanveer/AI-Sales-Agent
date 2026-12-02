@@ -17,16 +17,59 @@ function getSmtpCredentials() {
 
 type MailMessage = { to: string; subject: string; text: string; html: string };
 
+function parseSender(raw: string | undefined, fallbackEmail?: string): { name: string; email: string } | null {
+  const value = raw?.trim();
+  if (value) {
+    const match = value.match(/^(?:"?([^"]*)"?\s*)?<([^>\s]+@[^>\s]+)>$/);
+    if (match) {
+      return { name: match[1]?.trim() || "AI Sales Agent", email: match[2].trim() };
+    }
+    if (value.includes("@")) {
+      return { name: "AI Sales Agent", email: value };
+    }
+  }
+  return fallbackEmail ? { name: "AI Sales Agent", email: fallbackEmail } : null;
+}
+
 /**
  * Sends one email. Order of preference:
- *  1. RESEND_API_KEY set  -> Resend over HTTPS (works on hosts that block SMTP ports, e.g. Render, Railway, Fly free tiers).
- *  2. SMTP_USER + SMTP_PASS -> SMTP. SMTP_HOST / SMTP_PORT / SMTP_SECURE are optional (default: Gmail on 465).
+ *  1. BREVO_API_KEY set   -> Brevo over HTTPS (300/day free, sends to any email from a verified Gmail; works on hosts that block SMTP ports).
+ *  2. RESEND_API_KEY set  -> Resend over HTTPS (works on hosts that block SMTP ports, e.g. Render, Railway, Fly free tiers).
+ *  3. SMTP_USER + SMTP_PASS -> SMTP. SMTP_HOST / SMTP_PORT / SMTP_SECURE are optional (default: Gmail on 465).
  * Every attempt has a time limit, so a blocked port fails with a clear message instead of hanging the request.
  * Returns false when no mail provider is configured; throws when sending fails.
  */
 async function deliver(msg: MailMessage): Promise<boolean> {
+  const brevoKey = process.env.BREVO_API_KEY?.trim();
   const resendKey = process.env.RESEND_API_KEY?.trim();
   const { smtpUser, smtpPass } = getSmtpCredentials();
+
+  if (brevoKey) {
+    // Ignore Resend's sandbox sender if it was left in MAIL_FROM when switching to Brevo.
+    const mailFrom = process.env.MAIL_FROM?.trim();
+    const usableMailFrom = mailFrom && !/@resend\.dev\b/i.test(mailFrom) ? mailFrom : undefined;
+    const sender = parseSender(process.env.BREVO_SENDER_EMAIL?.trim() || usableMailFrom, smtpUser);
+    if (!sender) {
+      throw new Error("Brevo requires a sender email. Set MAIL_FROM or SMTP_USER to the email verified in your Brevo account.");
+    }
+    const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { accept: "application/json", "api-key": brevoKey, "content-type": "application/json" },
+      body: JSON.stringify({
+        sender,
+        to: [{ email: msg.to }],
+        subject: msg.subject,
+        textContent: msg.text,
+        htmlContent: msg.html,
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => "")).slice(0, 300);
+      throw new Error(`Brevo rejected the email (HTTP ${res.status}) ${detail}`.trim());
+    }
+    return true;
+  }
 
   if (resendKey) {
     const from = process.env.MAIL_FROM?.trim() || (smtpUser ? `AI Sales Agent <${smtpUser}>` : "AI Sales Agent <onboarding@resend.dev>");
@@ -68,7 +111,7 @@ async function deliver(msg: MailMessage): Promise<boolean> {
   } catch (err) {
     const code = (err as { code?: string })?.code;
     if (code === "ETIMEDOUT" || code === "ECONNECTION" || code === "ESOCKET" || code === "ECONNREFUSED") {
-      throw new Error(`Could not reach the mail server ${host}:${port}. Many hosting providers block SMTP; set RESEND_API_KEY (HTTPS email) instead.`);
+      throw new Error(`Could not reach the mail server ${host}:${port}. Many hosting providers block SMTP; set BREVO_API_KEY or RESEND_API_KEY (HTTPS email) instead.`);
     }
     if (code === "EAUTH") {
       throw new Error("The mail server rejected SMTP_USER / SMTP_PASS. For Gmail use an App Password.");
@@ -99,7 +142,7 @@ export async function sendOtpEmail(toEmail: string, otp: string): Promise<boolea
   });
 
   if (!sent) {
-    console.warn(`\n[MAILER WARNING] No mail provider configured (RESEND_API_KEY or SMTP_USER/SMTP_PASS). Skipping real email delivery. OTP for ${toEmail}: ${otp}\n`);
+    console.warn(`\n[MAILER WARNING] No mail provider configured (BREVO_API_KEY, RESEND_API_KEY, or SMTP_USER/SMTP_PASS). Skipping real email delivery. OTP for ${toEmail}: ${otp}\n`);
     return false;
   }
   console.log(`\n[MAILER] Successfully sent 6-digit OTP email to ${toEmail}\n`);
